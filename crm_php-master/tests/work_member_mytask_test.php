@@ -115,7 +115,8 @@ checkFix(strpos($delOwner, 'Db::startTrans()') !== false && strpos($delOwner, 'D
 checkFix(strpos($delOwner, '项目创建人不能移除') !== false, 'delOwner refuses to remove the creator');
 
 # ---------- P0-1 迁移脚本 ----------
-$sqlBase = __DIR__ . '/../../deployment/sql';
+# r4 发布层简化：明细迁移脚本移至 deployment/sql/detail/（生产入口为 r4_precheck/r4_forward/r4_verify）
+$sqlBase = __DIR__ . '/../../deployment/sql/detail';
 checkFix(file_exists($sqlBase . '/20260915_work_user_unique_member_precheck.sql'), 'work_user unique precheck migration exists');
 checkFix(file_exists($sqlBase . '/20260915_work_user_unique_member_forward.sql'), 'work_user unique forward migration exists');
 checkFix(file_exists($sqlBase . '/20260915_work_user_unique_member_verify.sql'), 'work_user unique verify migration exists');
