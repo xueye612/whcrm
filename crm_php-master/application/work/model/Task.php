@@ -1218,6 +1218,380 @@ class Task extends Common
     }
 
     /**
+     * "我的任务"统一范围与筛选（查询构造器，全部条件同应用于列表与计数）
+     *
+     * 范围 scope（互斥，禁止被筛选条件覆盖）：
+     *   assigned            默认：我负责 + 我参与（main_user_id 或 owner_user_id 含当前用户）
+     *   related             全部相关：创建人/负责人/参与人/指定验收人/指定评定人/我所在项目的任务
+     *   responsible         我负责的：main_user_id = 当前用户
+     *   participated        我参与的：参与人含当前用户且非当前用户负责（与"我负责的"互斥）
+     *   created             我创建的：create_user_id = 当前用户
+     *   pending_acceptance  待我验收：task_workflow.acceptance_user_id = 当前用户
+     *   all                 全部任务：仅系统管理员
+     *
+     * r4 集成说明（D1-A）：默认 assigned 仅"我负责+我参与"；Codex 基线的
+     * "项目成员任务可见性"（work_user 成员默认可见所在项目任务）并入 related 范围，
+     * 与 oa 任务"全部"口径及项目内任务列表共同保留该语义。
+     *
+     * 管理员可用 view_user_id 指定查看人员；普通用户默认只查自己。
+     * 默认排除删除（ishidden=0）与归档任务；含已完成（include_done）、含归档（include_archive）为显式开关。
+     * 子任务（pid>0）进入结果并返回 pname。
+     *
+     * @param array $param
+     * @param int   $userId 当前用户ID
+     * @return array|bool
+     */
+    public function getMyTaskList($param, $userId)
+    {
+        $userId = (int)$userId;
+        $isAdmin = !empty($param['_is_admin']);
+
+        # 默认范围 assigned：我负责 + 我参与（不含仅创建/仅验收/仅评定等关系）
+        $scope = !empty($param['scope']) ? $param['scope'] : 'assigned';
+        if (!in_array($scope, ['assigned', 'related', 'responsible', 'participated', 'created', 'pending_acceptance', 'all'])) {
+            $scope = 'assigned';
+        }
+        if ($scope === 'all' && !$isAdmin) {
+            $this->error = '无权操作';
+            return false;
+        }
+        $viewUserId = $userId;
+        if (!empty($param['view_user_id'])) {
+            if (!$isAdmin) {
+                $this->error = '无权操作';
+                return false;
+            }
+            $viewUserId = (int)$param['view_user_id'];
+        }
+
+        # 我所在项目的 work_id 列表（related 范围的项目成员任务可见性来源）
+        $memberWorkIds = Db::name('work_user')->where('user_id', $viewUserId)->column('work_id');
+        $memberWorkIds = array_values(array_filter(array_map('intval', $memberWorkIds)));
+
+        # 范围条件（与筛选条件分开拼装，权限不可被筛选覆盖）
+        $scopeWhere = function ($query) use ($scope, $viewUserId, $memberWorkIds) {
+            $query->where(function ($q) use ($scope, $viewUserId, $memberWorkIds) {
+                switch ($scope) {
+                    case 'assigned':
+                        # 我负责 + 我参与：OR 条件单行命中一次，天然去重
+                        $q->where(function ($q2) use ($viewUserId) {
+                            $q2->where('task.main_user_id', $viewUserId)
+                               ->whereOr('task.owner_user_id', 'like', '%,' . $viewUserId . ',%');
+                        });
+                        break;
+                    case 'responsible':
+                        $q->where('task.main_user_id', $viewUserId);
+                        break;
+                    case 'participated':
+                        $q->where('task.owner_user_id', 'like', '%,' . $viewUserId . ',%')
+                          ->where('task.main_user_id', '<>', $viewUserId);
+                        break;
+                    case 'created':
+                        $q->where('task.create_user_id', $viewUserId);
+                        break;
+                    case 'pending_acceptance':
+                        $q->where('task.task_id', 'in', function ($sub) use ($viewUserId) {
+                            $sub->name('task_workflow')->where('acceptance_user_id', $viewUserId)->field('task_id');
+                        });
+                        break;
+                    case 'all':
+                        break;
+                    case 'related':
+                    default:
+                        # 兼容范围"全部相关"：创建人、负责人、参与人、验收人、评定人，
+                        # 以及我作为项目成员（work_user）所在项目的全部任务（r4：并入 Codex 项目成员任务可见性）
+                        $q->where(function ($q2) use ($viewUserId, $memberWorkIds) {
+                            $q2->where('task.create_user_id', $viewUserId)
+                               ->whereOr('task.main_user_id', $viewUserId)
+                               ->whereOr('task.owner_user_id', 'like', '%,' . $viewUserId . ',%')
+                               ->whereOr('task.task_id', 'in', function ($sub) use ($viewUserId) {
+                                   $sub->name('task_workflow')->where('acceptance_user_id', $viewUserId)->field('task_id');
+                               })
+                               ->whereOr('task.task_id', 'in', function ($sub) use ($viewUserId) {
+                                   $sub->name('task_test_ext')->where('reviewer_user_id', $viewUserId)->field('task_id');
+                               });
+                            if ($memberWorkIds) {
+                                $q2->whereOr('task.work_id', 'in', $memberWorkIds);
+                            }
+                        });
+                        break;
+                }
+            });
+        };
+
+        # 筛选条件（[field, exp, value] 三元组，经查询构造器转义）
+        $filters = [];
+        # 负责人筛选：只筛 main_user_id，不再覆盖权限范围
+        if (!empty($param['main_user_id'])) {
+            $filters[] = ['task.main_user_id', '=', (int)$param['main_user_id']];
+        }
+        # 时间筛选（字符串枚举 + 兼容数字 1~7）
+        $filters = array_merge($filters, self::myTaskTimeConditions(!empty($param['time_type']) ? $param['time_type'] : ''));
+        # 状态筛选
+        $statusFilter = isset($param['status']) && $param['status'] !== '' ? $param['status'] : '';
+        if ($statusFilter === 'delayed') {
+            $filters[] = ['task.stop_time', '>', 0];
+            $filters[] = ['task.stop_time', '<', time()];
+            $filters[] = ['task.status', '<>', 5];
+        } elseif ($statusFilter !== '') {
+            $filters[] = ['task.status', '=', (int)$statusFilter];
+        } elseif (empty($param['include_done'])) {
+            # 默认不含已完成；"含已完成"为显式开关
+            $filters[] = ['task.status', '<>', 5];
+        }
+        # 归档：默认排除，"含归档"为显式开关
+        if (empty($param['include_archive'])) {
+            $filters[] = ['task.is_archive', '=', 0];
+        }
+
+        # 参与人筛选（独立筛选项，集合匹配）
+        $ownerLogic = null;
+        if (!empty($param['owner_user_id']) && is_array($param['owner_user_id'])) {
+            $ownerFilterIds = [];
+            foreach ($param['owner_user_id'] as $ouid) {
+                $ouid = (int)$ouid;
+                if ($ouid > 0) $ownerFilterIds[] = $ouid;
+            }
+            if ($ownerFilterIds) {
+                $ownerLogic = function ($query) use ($ownerFilterIds) {
+                    foreach ($ownerFilterIds as $ok => $ov) {
+                        if ($ok === 0) $query->where('task.owner_user_id', 'like', '%,' . $ov . ',%');
+                        else $query->whereOr('task.owner_user_id', 'like', '%,' . $ov . ',%');
+                    }
+                };
+            }
+        }
+        # 标签筛选（集合匹配）
+        $labelLogic = null;
+        if (!empty($param['label_id']) && is_array($param['label_id'])) {
+            $labelLikes = [];
+            foreach ($param['label_id'] as $lid) {
+                $lid = (int)$lid;
+                if ($lid > 0) $labelLikes[] = '%,' . $lid . ',%';
+            }
+            if ($labelLikes) {
+                $labelLogic = function ($query) use ($labelLikes) {
+                    foreach ($labelLikes as $lk => $lv) {
+                        if ($lk === 0) $query->where('task.lable_id', 'like', $lv);
+                        else $query->whereOr('task.lable_id', 'like', $lv);
+                    }
+                };
+            }
+        }
+        # W/R/K 筛选
+        $wrkTaskIds = null;
+        if (!empty($param['init_w']) || !empty($param['init_r']) || !empty($param['init_k'])) {
+            $wrkQuery = Db::name('task_workflow');
+            if (!empty($param['init_w'])) $wrkQuery->where('init_w', $param['init_w']);
+            if (!empty($param['init_r'])) $wrkQuery->where('init_r', $param['init_r']);
+            if (!empty($param['init_k'])) $wrkQuery->where('init_k', $param['init_k']);
+            $wrkTaskIds = $wrkQuery->column('task_id');
+            if (empty($wrkTaskIds)) $wrkTaskIds = [0];
+        }
+        # 搜索（经查询构造器转义）
+        $searchWhere = null;
+        if (!empty($param['search'])) {
+            $search = (string)$param['search'];
+            $searchWhere = function ($query) use ($search) {
+                $query->where('task.name', 'like', '%' . $search . '%')
+                      ->whereOr('task.description', 'like', '%' . $search . '%');
+            };
+        }
+
+        $order = $this->getSplicingSortParam($param);
+
+        # 单次查询（计数与列表天然一致），后续按 is_top 分组
+        # r4：排序表达式含 CASE（Codex 基线重写后的 getSplicingSortParam），
+        # order() 会按逗号拆分并把首词当字段转义，必须使用 orderRaw（与 getDataList 同口径）。
+        $query = db('task')
+            ->alias('task')
+            ->join('AdminUser u', 'u.id = task.main_user_id', 'LEFT')
+            ->join('Work w', 'w.work_id = task.work_id', 'LEFT')
+            ->field('task.task_id,task.name,task.main_user_id,task.is_top,task.work_id,task.lable_id,task.priority,task.stop_time,task.status,task.pid,task.create_time,task.owner_user_id,task.is_archive,u.realname as main_user_name,u.thumb_img,w.name as work_name,color')
+            ->where('task.ishidden', 0)
+            ->where($scopeWhere);
+        foreach ($filters as $f) {
+            $query->where($f[0], $f[1], $f[2]);
+        }
+        if ($ownerLogic) $query->where($ownerLogic);
+        if ($labelLogic) $query->where($labelLogic);
+        if ($searchWhere) $query->where($searchWhere);
+        if ($wrkTaskIds !== null) $query->where('task.task_id', 'in', $wrkTaskIds);
+        $taskList = $query->orderRaw($order)->select();
+        $taskList = $taskList ? array_values($taskList) : [];
+
+        # 批量补充：子任务/评论/附件/关联/工作流/标签/负责人/父任务
+        $taskIds = $mainUserIds = $lableIds = $pidIds = [];
+        foreach ($taskList as $v) {
+            $taskIds[(int)$v['task_id']] = true;
+            if ((int)$v['main_user_id'] > 0) $mainUserIds[(int)$v['main_user_id']] = true;
+            foreach (stringToArray($v['lable_id']) as $lid) $lableIds[(int)$lid] = true;
+            if ((int)$v['pid'] > 0) $pidIds[(int)$v['pid']] = true;
+        }
+        $taskIds = array_keys($taskIds);
+
+        $subCountMap = $subDoneMap = $commentMap = $fileMap = $relationMap = $wfMap = $parentNameMap = $mainUserMap = $lableMap = [];
+        if ($taskIds) {
+            $subRows = Db::name('task')->where(['ishidden' => 0, 'pid' => ['in', $taskIds], 'status' => ['in', [1, 5]]])
+                ->field('pid,status,count(*) as c')->group('pid,status')->select();
+            foreach ($subRows as $r) {
+                if ($r['status'] == 1) $subCountMap[(int)$r['pid']] = (int)$r['c'];
+                if ($r['status'] == 5) $subDoneMap[(int)$r['pid']] = (int)$r['c'];
+            }
+            $commentRows = Db::name('AdminComment')->where(['type' => 'task', 'type_id' => ['in', $taskIds]])
+                ->field('type_id,count(*) as c')->group('type_id')->select();
+            foreach ($commentRows as $r) $commentMap[(int)$r['type_id']] = (int)$r['c'];
+            $fileRows = Db::name('WorkTaskFile')->where(['task_id' => ['in', $taskIds]])
+                ->field('task_id,count(*) as c')->group('task_id')->select();
+            foreach ($fileRows as $r) $fileMap[(int)$r['task_id']] = (int)$r['c'];
+            $relationRows = Db::name('TaskRelation')->where(['task_id' => ['in', $taskIds]])->select();
+            foreach ($relationRows as $r) {
+                $relationMap[(int)$r['task_id']] = count(stringToArray($r['customer_ids'])) + count(stringToArray($r['contacts_ids'])) + count(stringToArray($r['business_ids'])) + count(stringToArray($r['contract_ids']));
+            }
+            $wfRows = Db::name('task_workflow')->whereIn('task_id', $taskIds)->field('task_id,init_w,init_r,init_k,main_status,workflow_version')->select();
+            foreach ($wfRows as $wfRow) $wfMap[(int)$wfRow['task_id']] = $wfRow;
+            if ($mainUserIds) {
+                $userRows = Db::name('admin_user')->where(['id' => ['in', array_keys($mainUserIds)]])->select();
+                foreach ($userRows as $ur) {
+                    $ur['thumb_img'] = !empty($ur['thumb_img']) ? getFullPath($ur['thumb_img']) : '';
+                    $ur['img'] = $ur['thumb_img'];
+                    $mainUserMap[(int)$ur['id']] = $ur;
+                }
+            }
+            if ($lableIds) {
+                $lableRows = Db::name('WorkTaskLable')->field('lable_id,name,color')->where(['lable_id' => ['in', array_keys($lableIds)], 'status' => 1])->select();
+                foreach ($lableRows as $lr) $lableMap[(int)$lr['lable_id']] = $lr;
+            }
+            if ($pidIds) {
+                $parentRows = Db::name('task')->where(['task_id' => ['in', array_keys($pidIds)]])->column('name', 'task_id');
+                foreach ($parentRows as $pidk => $pname) $parentNameMap[(int)$pidk] = $pname;
+            }
+        }
+
+        # 装饰并按 is_top 分组
+        $groups = [];
+        $totalCount = 0;
+        foreach ($taskList as $key => $value) {
+            $taskId = (int)$value['task_id'];
+            $value['thumb_img'] = !empty($value['thumb_img']) ? getFullPath($value['thumb_img']) : '';
+            $value['pname'] = ($value['pid'] > 0 && isset($parentNameMap[(int)$value['pid']])) ? $parentNameMap[(int)$value['pid']] : '';
+            $value['subcount'] = isset($subCountMap[$taskId]) ? $subCountMap[$taskId] : 0;
+            $value['subdonecount'] = isset($subDoneMap[$taskId]) ? $subDoneMap[$taskId] : 0;
+            $value['commentcount'] = isset($commentMap[$taskId]) ? $commentMap[$taskId] : 0;
+            $value['filecount'] = isset($fileMap[$taskId]) ? $fileMap[$taskId] : 0;
+            $value['relationCount'] = isset($relationMap[$taskId]) ? $relationMap[$taskId] : 0;
+            $lableList = [];
+            foreach (stringToArray($value['lable_id']) as $lid) {
+                if (isset($lableMap[(int)$lid])) $lableList[] = $lableMap[(int)$lid];
+            }
+            $value['lableList'] = $lableList;
+            $value['main_user'] = ((int)$value['main_user_id'] > 0 && isset($mainUserMap[(int)$value['main_user_id']])) ? $mainUserMap[(int)$value['main_user_id']] : null;
+            $isEnd = 0;
+            if (!empty($value['stop_time']) && (strtotime(date('Ymd')) + 86399 > $value['stop_time'])) $isEnd = 1;
+            $value['is_end'] = $isEnd;
+            $value['checked'] = ($value['status'] == '5') ? true : false;
+            $wfData = isset($wfMap[$taskId]) ? $wfMap[$taskId] : null;
+            $value['init_w'] = $wfData ? $wfData['init_w'] : '';
+            $value['init_r'] = $wfData ? $wfData['init_r'] : '';
+            $value['init_k'] = $wfData ? $wfData['init_k'] : '';
+            $value['initW'] = $value['init_w'];
+            $value['initR'] = $value['init_r'];
+            $value['initK'] = $value['init_k'];
+            $value['main_status'] = $wfData ? $wfData['main_status'] : '';
+            $value['mainStatus'] = $value['main_status'];
+            $value['workflow_version'] = $wfData ? (int)$wfData['workflow_version'] : 0;
+            $top = (int)$value['is_top'];
+            if (!isset($groups[$top])) $groups[$top] = [];
+            $groups[$top][] = $value;
+            $totalCount++;
+        }
+
+        $titles = ['收件箱', '今天要做', '下一步要做', '以后要做'];
+        $data = [];
+        foreach ($titles as $k => $title) {
+            $data[$k] = [
+                'title'     => $title,
+                'is_top'    => $k,
+                'list'      => isset($groups[$k]) ? $groups[$k] : [],
+                'count'     => isset($groups[$k]) ? count($groups[$k]) : 0,
+                'scope'     => $scope,
+                'is_admin'  => $isAdmin ? 1 : 0,
+                # 服务端计算的"全部任务"能力标志：前端仅据此显示入口，不得自行声明。
+                # 权限口径：仅系统管理员可查看跨项目全部任务；项目权限体系（admin_rule types=3）
+                # 为单项目内操作权限（setWork/excelExport 等），将其扩大为全系统任务查看权会越权，
+                # 仓库中亦不存在适合的全局权限点，故本次保持仅系统管理员。
+                'can_view_all_tasks' => $isAdmin ? 1 : 0,
+                'total_count' => $totalCount,
+                'view_user_id' => $viewUserId
+            ];
+        }
+        return $data;
+    }
+
+    /**
+     * 获取"我的任务"统一范围内的 task_id 列表（导出复用同一范围对象，口径与列表完全一致）
+     *
+     * @param array $param
+     * @param int   $userId
+     * @return array|bool  失败返回 false（$this->error 已设置），无数据返回 [0]
+     */
+    public function getMyTaskScopedTaskIds($param, $userId)
+    {
+        $data = $this->getMyTaskList($param, $userId);
+        if ($data === false) return false;
+        $ids = [];
+        foreach ($data as $group) {
+            if (!empty($group['list']) && is_array($group['list'])) {
+                foreach ($group['list'] as $item) {
+                    if (!empty($item['task_id'])) $ids[(int)$item['task_id']] = true;
+                }
+            }
+        }
+        $ids = array_keys($ids);
+        return $ids ?: [0];
+    }
+
+    /**
+     * 时间筛选统一枚举（字符串枚举，兼容数字 1~7）
+     * today|tomorrow|week|month|overdue|nodeadline|updated_today
+     * 返回 [field, exp, value] 三元组数组（查询构造器条件）
+     *
+     * @param string|int $timeType
+     * @return array
+     */
+    public static function myTaskTimeConditions($timeType)
+    {
+        $legacy = ['1' => 'today', '2' => 'tomorrow', '3' => 'week', '4' => 'month', '5' => 'nodeadline', '6' => 'overdue', '7' => 'updated_today'];
+        if (is_int($timeType) || (is_string($timeType) && isset($legacy[$timeType]))) {
+            $timeType = $legacy[(string)$timeType];
+        }
+        $todayStart = strtotime(date('Y-m-d 00:00:00'));
+        $todayEnd = strtotime(date('Y-m-d 23:59:59'));
+        switch ((string)$timeType) {
+            case 'today':
+                return [['task.stop_time', '>=', $todayStart], ['task.stop_time', '<=', $todayEnd]];
+            case 'tomorrow':
+                return [['task.stop_time', '>=', $todayStart + 86400], ['task.stop_time', '<=', $todayEnd + 86400]];
+            case 'week':
+                # 周一为一周开始（date('w') 周日为 0）
+                $weekStart = mktime(0, 0, 0, (int)date('m'), (int)date('d') - (((int)date('w') + 6) % 7), (int)date('Y'));
+                return [['task.stop_time', '>=', $weekStart], ['task.stop_time', '<=', $weekStart + 7 * 86400 - 1]];
+            case 'month':
+                $monthStart = mktime(0, 0, 0, (int)date('m'), 1, (int)date('Y'));
+                $monthEnd = mktime(23, 59, 59, (int)date('m'), (int)date('t'), (int)date('Y'));
+                return [['task.stop_time', '>', $monthStart], ['task.stop_time', '<=', $monthEnd]];
+            case 'nodeadline':
+                return [['task.stop_time', '=', 0]];
+            case 'overdue':
+                return [['task.stop_time', '>', 0], ['task.stop_time', '<', time()], ['task.status', '<>', 5]];
+            case 'updated_today':
+                return [['task.update_time', '>=', $todayStart], ['task.update_time', '<=', $todayEnd]];
+            default:
+                return [];
+        }
+    }
+
+    /**
      * 获取截止日期参数
      * @param $type
      * @return array|string

@@ -122,6 +122,7 @@ import { isEmpty } from '@/utils/types'
 import { mapGetters } from 'vuex'
 import {
   COOPERATION_FIELDS,
+  CONTACTED_STAGE,
   VERIFY_REQUIRED_FIELDS,
   getCooperationStageTagType,
   hasFieldValue,
@@ -203,12 +204,14 @@ export default {
       if (!this.fieldForm.cooperation_type) return '先选择客户类型'
       if (!this.isCooperationCustomer) return '医院客户沿用现有客户流程'
       if (this.fieldForm.cooperation_stage === '已核实') return '完整核实资料将进入绩效审核'
+      if (this.fieldForm.cooperation_stage === CONTACTED_STAGE) return '已发生联系，但尚未达到有效联系标准'
       return '记录企业合作进展'
     },
     cooperationGuideDescription() {
       if (!this.fieldForm.cooperation_type) return '选择非医院企业后，将显示合作阶段、发现人及核实资料。'
       if (!this.isCooperationCustomer) return '无需填写合作阶段，不影响现有商机、合同和成交状态。'
       if (this.fieldForm.cooperation_stage === '已核实') return '请填写发现人、核实人、核实时间、核实结果和核实说明。'
+      if (this.fieldForm.cooperation_stage === CONTACTED_STAGE) return '已联系只表示已经发生联系尝试或初步联系；达到“具体人员真实回复并有明确下一步”后再推进有效联系。'
       return '合作阶段独立于商机和成交状态，后续联系与洽谈继续使用活动、商机和合同。'
     }
   },

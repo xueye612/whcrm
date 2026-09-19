@@ -178,6 +178,30 @@ class Task extends ApiCommon
             header('Content-Type:application/json; charset=utf-8');
             exit(json_encode(['code' => 102, 'error' => '无权操作！']));
         }
+        # 工作台"我的任务"导出：复用统一范围对象（与 myTask 同口径）
+        if (empty($param['work_id']) && !empty($param['is_top'])) {
+            $isAdmin = $this->isSystemAdmin((int)$userInfo['id']);
+            $scope = isset($param['scope']) && $param['scope'] !== '' ? (string)$param['scope'] : '';
+            if (empty($scope)) {
+                if (!empty($param['only_mine'])) $scope = 'responsible';
+                elseif (!empty($param['only_participate'])) $scope = 'participated';
+                # 后端默认 assigned：与列表同口径，防止旧前端绕过新默认值
+                else $scope = 'assigned';
+            }
+            if (($scope === 'all' || !empty($param['view_user_id'])) && !$isAdmin) {
+                header('Content-Type:application/json; charset=utf-8');
+                exit(json_encode(['code' => 102, 'error' => '无权操作！']));
+            }
+            $param['scope'] = $scope;
+            $param['_is_admin'] = $isAdmin;
+            # include_done / 时间 / 状态 / W/R/K 等筛选与列表同参数透传，由统一范围对象保证同口径
+            $taskModel = model('Task');
+            $scopeTaskIds = $taskModel->getMyTaskScopedTaskIds($param, (int)$userInfo['id']);
+            if ($scopeTaskIds === false) {
+                return resultArray(['error' => $taskModel->getError() ?: '导出失败']);
+            }
+            $param['_scope_task_ids'] = $scopeTaskIds;
+        }
         $TaskLogic = new TasksLogic();
         $data = $TaskLogic->excelExport($param);
         RecordActionLog($userInfo['id'],'work_task','excelexport','导出全部','','','导出任务');
@@ -352,6 +376,11 @@ class Task extends ApiCommon
     
     /**
      * 我的任务
+     * 统一范围 scope：assigned(默认，我负责+我参与)|related(全部相关，含我所在项目任务)|responsible|participated|created|pending_acceptance|all(仅管理员)
+     * 管理员可用 view_user_id 查看指定人员；普通用户请求 scope=all 或 view_user_id 时直接拒绝。
+     * 兼容旧参数 only_mine / only_participate。
+     * r4 集成说明（D1-A）：默认 assigned 仅"我负责+我参与"；Codex 基线的项目成员任务可见性
+     * 已并入模型层 related 范围（task.work_id IN 我所在项目），oa 任务"全部"口径不变。
      * @return
      * @author yykun
      */
@@ -361,44 +390,26 @@ class Task extends ApiCommon
         $userId = $this->userInfo['id'];
         $param = $this->param;
 
-        // W/R/K 筛选条件传给模型
-        $wrkFilter = [];
-        if (!empty($param['init_w'])) $wrkFilter['init_w'] = $param['init_w'];
-        if (!empty($param['init_r'])) $wrkFilter['init_r'] = $param['init_r'];
-        if (!empty($param['init_k'])) $wrkFilter['init_k'] = $param['init_k'];
+        # 管理员身份在服务端强制校验，不允许由前端声明
+        $isAdmin = $this->isSystemAdmin((int)$userId);
+        $scope = isset($param['scope']) && $param['scope'] !== '' ? (string)$param['scope'] : '';
+        if (empty($scope)) {
+            # 兼容旧前端参数
+            if (!empty($param['only_mine'])) $scope = 'responsible';
+            elseif (!empty($param['only_participate'])) $scope = 'participated';
+            # 后端默认 assigned：防止旧前端或直接调用接口绕过新默认值
+            else $scope = 'assigned';
+        }
+        if (($scope === 'all' || !empty($param['view_user_id'])) && !$isAdmin) {
+            header('Content-Type:application/json; charset=utf-8');
+            exit(json_encode(['code' => 102, 'error' => '无权操作！']));
+        }
+        $param['scope'] = $scope;
+        $param['_is_admin'] = $isAdmin;
 
-        // 只看我负责的 / 只看我参与的
-        $onlyMine = !empty($param['only_mine']) ? 1 : 0;
-        $onlyParticipate = !empty($param['only_participate']) ? 1 : 0;
-        $memberWorkIds = Db::name('work_user')->where('user_id', $userId)->column('work_id');
-        $memberWorkIds = array_values(array_filter(array_map('intval', $memberWorkIds)));
-        $memberWorkSql = $memberWorkIds ? ' or task.work_id in (' . implode(',', $memberWorkIds) . ')' : '';
-
-        $data = [];
-        $data[0]['title'] = '收件箱';
-        $data[1]['title'] = '今天要做';
-        $data[2]['title'] = '下一步要做';
-        $data[3]['title'] = '以后要做';
-        for ($k = 0; $k < 4; $k++) {
-            $where = [];
-            $where['ishidden'] = 0;
-            $where['is_top'] = $k;
-            $where['pid'] = 0;
-            if ($onlyMine) {
-                $where['whereStr'] = ' task.main_user_id = ' . $userId;
-            } elseif ($onlyParticipate) {
-                $where['whereStr'] = ' ( task.create_user_id =' . $userId . ' or ( task.owner_user_id like "%,' . $userId . ',%") or ( task.main_user_id = ' . $userId . ' ) )';
-            } else {
-                $where['whereStr'] = ' ( task.create_user_id =' . $userId . ' or ( task.owner_user_id like "%,' . $userId . ',%") or ( task.main_user_id = ' . $userId . ' )' . $memberWorkSql . ' )';
-            }
-            if (!empty($param['search'])) $where['taskSearch'] = '(task.name like "%' . $param['search'] . '%" OR task.description like "%' . $param['search'] . '%")';
-            // 传入 W/R/K 和状态筛选
-            $param['_wrk_filter'] = $wrkFilter;
-            $param['_status_filter'] = !empty($param['status']) ? $param['status'] : '';
-            $resData = $taskModel->getProjectTaskList($where, $param);
-            $data[$k]['is_top'] = $k;
-            $data[$k]['list'] = $resData['list'] ?: [];
-            $data[$k]['count'] = $resData['count'] ?: 0;
+        $data = $taskModel->getMyTaskList($param, (int)$userId);
+        if ($data === false) {
+            return resultArray(['error' => $taskModel->getError() ?: '查询失败']);
         }
         return resultArray(['data' => $data]);
     }

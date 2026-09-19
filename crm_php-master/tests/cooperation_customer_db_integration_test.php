@@ -35,7 +35,8 @@ $token = 'CODEX_COOP_' . str_replace('.', '', uniqid('', true));
 
 try {
     $stageSetting = (string)Db::name('admin_field')->where(['types' => 'crm_customer', 'field' => 'cooperation_stage'])->value('setting');
-    if ($stageSetting === '' || strpos($stageSetting, '已联系') !== false || strpos($stageSetting, '有效联系') === false) {
+    # 迁移 20260919 前后均允许：仅要求核心节点“有效联系”存在（“已联系”由迁移补充）
+    if ($stageSetting === '' || strpos($stageSetting, '有效联系') === false) {
         throw new RuntimeException('数据库合作阶段未正确配置有效联系节点');
     }
 
@@ -148,6 +149,37 @@ try {
         throw new RuntimeException('基础核实奖励候选未保持幂等');
     }
 
+    # ===== “已联系”阶段边界：只记录阶段变化，不生成任何绩效事实或奖励候选 =====
+    if (CooperationCustomerService::validateTransition('已核实', CooperationCustomerService::STAGE_EFFECTIVE_CONTACT) === '') {
+        throw new RuntimeException('已核实直接推进有效联系未被拒绝');
+    }
+    if (CooperationCustomerService::validateTransition('已核实', CooperationCustomerService::STAGE_CONTACTED) !== ''
+        || CooperationCustomerService::validateTransition(CooperationCustomerService::STAGE_CONTACTED, CooperationCustomerService::STAGE_EFFECTIVE_CONTACT) !== '') {
+        throw new RuntimeException('已核实→已联系→有效联系 逐级推进被错误拒绝');
+    }
+    $factCountBeforeContacted = (int)Db::name('performance_fact')->where('source_id', 'like', 'customer:' . $customerId . '%')->count();
+    $contactedTime = $verifyTime + 1800;
+    Db::name('crm_customer')->where('customer_id', $customerId)->update([
+        'cooperation_stage' => CooperationCustomerService::STAGE_CONTACTED,
+        'update_time' => $contactedTime,
+    ]);
+    foreach ([
+        $service->syncFirstVerified($customerId, $discoverUserId, '已核实'),
+        $service->syncFirstEffectiveContact($customerId, $discoverUserId, '已核实'),
+        $service->syncFirstFormalExchange($customerId, $discoverUserId, '已核实'),
+    ] as $contactedSync) {
+        if ($contactedSync['action'] !== 'not_applicable') {
+            throw new RuntimeException('进入已联系阶段不得触发生效绩效同步（返回 ' . $contactedSync['action'] . '）');
+        }
+    }
+    $factCountAfterContacted = (int)Db::name('performance_fact')->where('source_id', 'like', 'customer:' . $customerId . '%')->count();
+    if ($factCountAfterContacted !== $factCountBeforeContacted) {
+        throw new RuntimeException('进入已联系阶段生成了绩效事实');
+    }
+    if (!CooperationCustomerService::recordStageActivity($customerId, '已核实', CooperationCustomerService::STAGE_CONTACTED, $discoverUserId)) {
+        throw new RuntimeException('进入已联系阶段未写入阶段变化活动');
+    }
+
     $contactTime = $verifyTime + 3600;
     $contactActivityId = (int)Db::name('crm_activity')->insertGetId([
         'type' => 1,
@@ -163,7 +195,7 @@ try {
         'cooperation_stage' => CooperationCustomerService::STAGE_EFFECTIVE_CONTACT,
         'update_time' => $contactTime,
     ]);
-    $contact = $service->syncFirstEffectiveContact($customerId, $discoverUserId, '已核实');
+    $contact = $service->syncFirstEffectiveContact($customerId, $discoverUserId, CooperationCustomerService::STAGE_CONTACTED);
     if ($contact['action'] !== 'inserted' || (int)$contact['fact_id'] <= 0) {
         throw new RuntimeException('首次进入有效联系未生成绩效事实');
     }

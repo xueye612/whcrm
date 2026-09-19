@@ -30,11 +30,12 @@
               @click="projectHandleShow = false"/>
 
             <project-settings
-              v-if="permission.setTaskOwnerUser && projectData.is_open != 1"
+              v-if="canManageMembers"
               :work-id="work_id"
               :title="projectName"
               :color="projectColor"
               :is-open="projectData.is_open"
+              :can-manage="canManageMembers"
               :add-members-data="membersList"
               :permission="permission"
               tab-type="member"
@@ -270,8 +271,7 @@
     <members
       :work-id="work_id"
       :list="membersList"
-      :is-open="projectData.is_open"
-      :permission="permission"
+      :can-manage="canManageMembers"
       :visible.sync="membersShow"
       @handle="membersHandle"/>
 
@@ -380,14 +380,16 @@ export default {
       taskImportShow: false,
 
       // 权限
-      permission: {}
+      permission: {},
+      // 是否可管理项目成员（can_manage_members；is_open 只表达可见性，不再承担权限展示开关）
+      canManageMembers: false
     }
   },
 
   computed: {
     // 展示项目设置按钮
     showSet() {
-      return (this.permission.setTaskOwnerUser && this.projectData.is_open != 1) ||
+      return this.canManageMembers ||
       this.permission.setWork ||
       this.permission.excelImport ||
       this.permission.excelExport ||
@@ -450,6 +452,7 @@ export default {
       this.projectColor = ''
       this.projectData = { is_open: 0 }
       this.permission = {}
+      this.canManageMembers = false
       this.membersList = []
       this.membersShow = false
       this.screeningShow = false
@@ -479,6 +482,7 @@ export default {
           this.projectName = data.name
 
           this.permission = data.auth || {}
+          this.canManageMembers = data.can_manage_members === true
           this.detailLoading = false
         })
         .catch(() => {
@@ -488,6 +492,7 @@ export default {
           this.projectColor = ''
           this.projectData = { is_open: 0 }
           this.permission = {}
+          this.canManageMembers = false
           this.detailLoading = false
           this.detailError = '项目详情加载失败，请重试'
         })

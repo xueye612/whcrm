@@ -68,7 +68,7 @@
                 value-format="yyyy-MM-dd"
                 start-placeholder="开始日期"
                 end-placeholder="结束日期"
-                style="width:240px"
+                style="width:220px"
               />
             </el-form-item>
             <el-form-item label="人员">
@@ -80,7 +80,7 @@
                 clearable
                 reserve-keyword
                 placeholder="搜索人员"
-                style="width:170px"
+                style="width:150px"
                 @focus="searchUser('')"
               >
                 <el-option
@@ -91,15 +91,22 @@
                 />
               </el-select>
             </el-form-item>
-            <el-form-item label="奖励/处罚">
-              <el-select v-model="filters.direction" clearable placeholder="全部" style="width:110px">
+            <el-form-item label="奖惩">
+              <el-select v-model="filters.direction" clearable placeholder="全部" style="width:100px">
                 <el-option label="奖励" value="reward" />
                 <el-option label="处罚" value="penalty" />
               </el-select>
             </el-form-item>
             <el-form-item label="状态">
-              <el-select v-model="filters.status" clearable placeholder="全部" style="width:120px">
+              <el-select v-model="filters.status" clearable placeholder="全部" style="width:110px">
                 <el-option v-for="s in dict.statuses" :key="s" :label="s" :value="s" />
+              </el-select>
+            </el-form-item>
+            <el-form-item label="发放状态">
+              <el-select v-model="filters.issue_scope" style="width:100px">
+                <el-option label="未发放" value="active"/>
+                <el-option label="已发放" value="issued"/>
+                <el-option label="全部" value="all"/>
               </el-select>
             </el-form-item>
             <el-form-item label="关键词">
@@ -107,11 +114,11 @@
                 v-model.trim="filters.keyword"
                 placeholder="人员 / 客户 / 事由"
                 clearable
-                style="width:180px"
+                style="width:160px"
                 @keyup.enter.native="fetchList"
               />
             </el-form-item>
-            <el-form-item>
+            <el-form-item class="rp-filter-actions">
               <el-button type="primary" @click="fetchList">查询</el-button>
               <el-button @click="resetFilters">重置</el-button>
             </el-form-item>
@@ -138,17 +145,33 @@
             </div>
             <div class="rp-table-actions">
               <el-button size="small" icon="el-icon-refresh" @click="fetchList">刷新</el-button>
+              <el-button
+                v-if="canIssueReward"
+                :disabled="issueSelection.length === 0"
+                size="small"
+                type="success"
+                plain
+                icon="el-icon-check"
+                @click="batchIssue">批量发放确认({{ issueSelection.length }})</el-button>
               <el-button v-if="isRewardAdmin" size="small" @click="batchCreate">生成结算批次</el-button>
             </div>
           </div>
           <el-table
             v-loading="loading"
+            ref="candTable"
             :data="list"
             :header-cell-style="{ background:'#fafbfc', color:'#303133', fontWeight:600, padding:'13px 0' }"
             :cell-style="{ padding:'15px 0' }"
             class="rp-table"
             style="width:100%"
+            @selection-change="handleIssueSelectionChange"
           >
+            <el-table-column
+              v-if="canIssueReward"
+              :selectable="canSelectIssue"
+              type="selection"
+              width="42"
+              align="center" />
             <el-table-column label="编号" prop="cand_id" width="74" align="center" />
             <el-table-column label="奖惩项目" min-width="230">
               <template slot-scope="s">
@@ -183,9 +206,10 @@
                 <span class="rp-cell-date">{{ s.row.occurred_date || '-' }}</span>
               </template>
             </el-table-column>
-            <el-table-column label="状态" width="108" align="center">
+            <el-table-column label="状态" width="128" align="center">
               <template slot-scope="s">
                 <el-tag :type="statusTag(s.row.status)" size="small">{{ s.row.status }}</el-tag>
+                <el-tag v-if="Number(s.row.issue_status) === 1" type="success" size="mini" effect="plain" style="margin-left:4px">已发放</el-tag>
               </template>
             </el-table-column>
             <el-table-column label="事由" min-width="220">
@@ -210,6 +234,11 @@
                     <el-dropdown-item command="detail">详情</el-dropdown-item>
                     <el-dropdown-item v-if="s.row.can_edit" command="edit">编辑</el-dropdown-item>
                     <el-dropdown-item command="audit">审计</el-dropdown-item>
+                    <el-dropdown-item
+                      v-if="s.row.can_issue && canIssueReward"
+                      command="issue"
+                      divided
+                      class="rp-issue-action">{{ s.row.direction === '处罚' ? '确认执行' : '确认发放' }}</el-dropdown-item>
                     <el-dropdown-item v-if="s.row.status==='已通过'" command="offset" divided>冲销</el-dropdown-item>
                     <el-dropdown-item v-if="s.row.can_delete" command="delete" divided class="rp-delete-action">删除</el-dropdown-item>
                   </el-dropdown-menu>
@@ -598,6 +627,19 @@
             <div class="rp-detail-label">证据说明</div>
             <div class="rp-detail-text">{{ detailData.evidence_note }}</div>
           </div>
+          <div v-if="Number(detailData.issue_status) === 1" class="rp-detail-section">
+            <div class="rp-detail-label">发放信息</div>
+            <el-descriptions :column="1" border size="small">
+              <el-descriptions-item label="发放状态"><el-tag type="success" size="mini">已发放</el-tag></el-descriptions-item>
+              <el-descriptions-item label="发放时间">{{ detailData.issued_time_str || '-' }}</el-descriptions-item>
+              <el-descriptions-item label="确认人">{{ detailData.issued_user_name || ('#' + detailData.issued_user_id) }}</el-descriptions-item>
+              <el-descriptions-item label="发放备注">{{ detailData.issue_note || '-' }}</el-descriptions-item>
+            </el-descriptions>
+          </div>
+          <div v-else class="rp-detail-section">
+            <div class="rp-detail-label">发放信息</div>
+            <div class="rp-detail-text">{{ detailData.status === '已结算' ? '已结算，待发放确认' : '尚未结算，不可发放' }}</div>
+          </div>
           <div class="rp-detail-section">
             <div class="rp-detail-label">操作记录</div>
             <el-timeline v-if="auditList.length">
@@ -818,6 +860,8 @@ import {
   rewardDictionaryAPI, rewardCandidateSaveAPI, rewardCandidateListAPI,
   rewardCandidateReadAPI, rewardCandidateUpdateAPI, rewardCandidateDeleteAPI, rewardCandidateAuditListAPI,
   rewardReviewAPI, rewardBatchCreateAPI, rewardOffsetAPI, rewardConfigSaveAPI,
+  rewardIssueConfirmAPI,
+  rewardBatchIssueConfirmAPI,
   rewardManualRuleListAPI, rewardManualRuleSaveAPI,
   rewardRuleListAPI, rewardRuleSaveAPI, rewardRuleToggleAPI, rewardRuleDeleteAPI,
   rewardBusinessTypeStageListAPI
@@ -838,14 +882,17 @@ export default {
       formSubmitting: false,
       dict: { statuses: [] },
       isRewardAdmin: false,
+      // 发放确认能力：服务端 dictionary.can_issue_reward 计算（超管或 crm/reward/update）
+      canIssueReward: false,
       config: {},
       configKeys: ['dealer_first_payment_reward', 'outsource_business_pool_pct', 'outsource_revenue_cap'],
       configForm: {},
       configSaving: false,
       list: [],
       userOptions: [],
-      filters: { user_id: '', dates: [], status: '', direction: '', keyword: '' },
+      filters: { user_id: '', dates: [], status: '', direction: '', keyword: '', issue_scope: 'active' },
       page: 1, limit: 50, total: 0,
+      issueSelection: [],
       editMode: false,
       candidateDirection: 'reward',
       form: this.defaultForm(),
@@ -1060,6 +1107,7 @@ export default {
       if (this.filters.direction) tags.push({ key: 'direction', text: this.filters.direction === 'reward' ? '奖励' : '处罚' })
       if (this.filters.user_id) tags.push({ key: 'user_id', text: '人员ID：' + this.filters.user_id })
       if (this.filters.dates && this.filters.dates.length) tags.push({ key: 'dates', text: '日期：' + this.filters.dates[0] + '~' + this.filters.dates[1] })
+      if (this.filters.issue_scope && this.filters.issue_scope !== 'all') tags.push({ key: 'issue_scope', text: this.filters.issue_scope === 'issued' ? '已发放' : '未发放' })
       return tags
     },
     configDirty() {
@@ -1156,7 +1204,7 @@ export default {
       }[key] || ''
     },
     opLabel(t) {
-      var m = { manual_create: '新建', edit: '编辑', edit_and_reset: '编辑并重置审核', delete: '删除', review_approve: '审核通过', review_reject: '审核驳回', stage_rollback_void: '阶段回退作废', stage_rollback_reversal: '阶段回退冲销', stage_reactivate: '重新激活' }
+      var m = { manual_create: '新建', edit: '编辑', edit_and_reset: '编辑并重置审核', delete: '删除', review_approve: '审核通过', review_reject: '审核驳回', issue_confirm: '发放确认', stage_rollback_void: '阶段回退作废', stage_rollback_reversal: '阶段回退冲销', stage_reactivate: '重新激活' }
       return m[t] || t
     },
     statusTag(s) {
@@ -1191,7 +1239,8 @@ export default {
         const r = await rewardDictionaryAPI({})
         const d = r.data || r
         this.dict = d
-        this.isRewardAdmin = !!d.is_reward_admin
+        this.isRewardAdmin = !!(d.is_reward_admin || d.can_issue_reward)
+        this.canIssueReward = !!(d.can_issue_reward || d.is_reward_admin)
         this.config = d.config || {}
         this.configKeys.forEach(k => {
           if (this.config[k] && this.config[k] !== '待配置') this.configForm[k] = String(this.config[k])
@@ -1206,11 +1255,15 @@ export default {
           user_id: this.filters.user_id, status: this.filters.status,
           direction: this.filters.direction, keyword: this.filters.keyword,
           date_start: dates[0] || '', date_end: dates[1] || '',
+          issue_scope: this.filters.issue_scope || 'active',
           page: this.page, limit: this.limit
         })
         const d = r.data || {}
         this.list = d.list || []
         this.total = d.dataCount || 0
+        // 数据刷新后清空残留勾选
+        this.issueSelection = []
+        this.$nextTick(() => { if (this.$refs.candTable) this.$refs.candTable.clearSelection() })
         if (d.stats) {
           // 后端按当前筛选范围的全部数据统计（跨月/翻页后卡片不会清零）
           this.stats.pending = Number(d.stats.pending) || 0
@@ -1228,7 +1281,7 @@ export default {
       }
     },
     onSizeChange(size) { this.limit = size; this.page = 1; this.fetchList() },
-    resetFilters() { this.filters = { user_id: '', dates: [], status: '', direction: '', keyword: '' }; this.page = 1; this.fetchList() },
+    resetFilters() { this.filters = { user_id: '', dates: [], status: '', direction: '', keyword: '', issue_scope: 'active' }; this.page = 1; this.fetchList() },
     async searchUser(query) {
       try {
         const r = await usersListIndexAPI({ search: query || '', page: 1, limit: 50, status: 1 })
@@ -1354,8 +1407,16 @@ export default {
       if (cmd === 'detail') this.openDetail(row)
       else if (cmd === 'edit') this.openEdit(row)
       else if (cmd === 'audit') this.openDetail(row)
+      else if (cmd === 'issue') this.confirmIssue(row)
       else if (cmd === 'offset') this.offset(row)
       else if (cmd === 'delete') this.deleteCandidate(row)
+    },
+    /** 仅“已结算且未发放”的行可勾选参与批量发放确认 */
+    canSelectIssue(row) {
+      return !!(row && row.can_issue && this.canIssueReward)
+    },
+    handleIssueSelectionChange(rows) {
+      this.issueSelection = rows || []
     },
     async deleteCandidate(row) {
       var reason = ''
@@ -1383,6 +1444,87 @@ export default {
         this.$message.success('已冲销')
         this.fetchList()
       }).catch(() => {})
+    },
+    /**
+     * 发放确认：仅已结算记录；奖励显示“确认发放”，处罚显示“确认执行”（共用同一接口与字段）
+     */
+    async confirmIssue(row) {
+      const isPenalty = row.direction === '处罚'
+      const title = isPenalty ? '确认执行' : '确认发放'
+      let note = ''
+      try {
+        const result = await this.$prompt(
+          (isPenalty ? '确认该处罚已执行。' : '确认该奖励已发放。') + '确认后记录将从默认列表移除，仍可通过“发放状态=已发放”查询；已发放记录不可编辑和删除。可填写简短备注：',
+          title,
+          {
+            confirmButtonText: title,
+            cancelButtonText: '取消',
+            inputType: 'textarea',
+            inputPlaceholder: '选填，例如：已随 9 月工资发放 / 已执行处罚通报',
+            inputValidator: value => !value || String(value).trim().length <= 200 ? true : '备注最多200字'
+          }
+        )
+        note = String(result.value || '').trim()
+      } catch (e) { return }
+      try {
+        const r = await rewardIssueConfirmAPI({ cand_id: row.cand_id, issue_note: note })
+        const d = (r.data || {})
+        this.$message.success(d.already_issued ? '该记录已被确认发放，未重复变更' : (title + '成功'))
+        // 默认列表（未发放）下成功后该记录立即消失；已发放/全部视图下刷新状态
+        if (this.filters.issue_scope === 'active' && this.list.length === 1 && this.page > 1) this.page--
+        this.fetchList()
+      } catch (e) { /* 全局拦截器提示 */ }
+    },
+    /**
+     * 批量发放确认：勾选多条已结算记录，填一次备注统一确认。
+     * 后端同一事务逐条处理，返回成功/跳过/失败明细。
+     */
+    async batchIssue() {
+      const rows = this.issueSelection.filter(row => this.canSelectIssue(row))
+      if (!rows.length) {
+        this.$message.warning('请先勾选需要确认发放的记录（仅已结算且未发放的记录可勾选）')
+        return
+      }
+      let note = ''
+      try {
+        const result = await this.$prompt(
+          '将批量确认发放勾选的 ' + rows.length + ' 条记录，确认后记录从未发放列表移除，已发放记录不可编辑和删除。可填写统一备注：',
+          '批量发放确认',
+          {
+            confirmButtonText: '确认发放',
+            cancelButtonText: '取消',
+            inputType: 'textarea',
+            inputPlaceholder: '选填，例如：已随 9 月工资发放 / 已执行处罚通报',
+            inputValidator: value => !value || String(value).trim().length <= 200 ? true : '备注最多200字'
+          }
+        )
+        note = String(result.value || '').trim()
+      } catch (e) { return }
+      try {
+        const r = await rewardBatchIssueConfirmAPI({
+          cand_ids: rows.map(row => row.cand_id),
+          issue_note: note
+        })
+        const d = r.data || {}
+        const parts = ['成功 ' + (d.success_count || 0) + ' 条']
+        if (d.skipped_count) parts.push('已发放跳过 ' + d.skipped_count + ' 条')
+        if (d.failed_count) parts.push('失败 ' + d.failed_count + ' 条')
+        const fails = (d.results || []).filter(item => item.status === 'not_settled' || item.status === 'forbidden' || item.status === 'not_found')
+        if (d.failed_count) {
+          this.$notify({
+            title: '批量发放确认完成（部分失败）',
+            message: parts.join('，') + '。失败明细：' + fails.map(item => 'RC-' + item.cand_id + '（' + (item.reason || item.status) + '）').join('、'),
+            type: 'warning',
+            duration: 8000
+          })
+        } else {
+          this.$message.success(parts.join('，'))
+        }
+        // 默认列表（未发放）下成功后这些记录立即消失；处理末页回退
+        if (this.filters.issue_scope === 'active' && (d.success_count || 0) >= this.list.length && this.page > 1) this.page--
+        this.issueSelection = []
+        this.fetchList()
+      } catch (e) { /* 全局拦截器提示 */ }
     },
     async batchCreate() {
       try {
@@ -1619,9 +1761,11 @@ export default {
 
 /* ===== 筛选卡片 ===== */
 .rp-filter-card { padding: 14px 16px 2px; }
-.rp-filter-form { display: flex; flex-wrap: wrap; row-gap: 4px; }
-.rp-filter-form >>> .el-form-item { margin-bottom: 12px; margin-right: 12px; }
-.rp-filter-form >>> .el-form-item__label { font-size: 13px; color: #5c6066; }
+.rp-filter-form { display: flex; flex-wrap: wrap; align-items: flex-start; row-gap: 8px; }
+.rp-filter-form >>> .el-form-item { margin: 0 10px 0 0; }
+.rp-filter-form >>> .el-form-item__label { font-size: 13px; color: #5c6066; padding-right: 8px; }
+/* 查询/重置整体靠右：单行时贴齐行尾，换行时独占右侧不孤立、不留左侧大块空白 */
+.rp-filter-form >>> .el-form-item.rp-filter-actions { margin-left: auto; margin-right: 0; white-space: nowrap; }
 .rp-filter-tags { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 12px 0 4px; margin-top: 4px; border-top: 1px dashed #ebeef5; }
 .rp-filter-tags-label { font-size: 13px; color: #8a909c; }
 

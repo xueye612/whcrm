@@ -553,6 +553,8 @@ return [
     'crm/reward/batchCreate'  => ['crm/reward/batchCreate', ['method' => 'POST']],
     'crm/reward/batchSettle'  => ['crm/reward/batchSettle', ['method' => 'POST']],
     'crm/reward/offset'       => ['crm/reward/offset',      ['method' => 'POST']],
+ 'crm/reward/issueConfirm' => ['crm/reward/issueConfirm',['method' => 'POST']],
+ 'crm/reward/batchIssueConfirm' => ['crm/reward/batchIssueConfirm',['method' => 'POST']],
     'crm/reward/expenseSave'  => ['crm/reward/expenseSave', ['method' => 'POST']],
     'crm/reward/expenseList'  => ['crm/reward/expenseList', ['method' => 'POST']],
     // ===== P-CORRECT 审批型功能 =====

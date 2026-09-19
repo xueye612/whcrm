@@ -87,9 +87,14 @@ class TaskLogic
                 ->select();
         } else {
             if ($param['is_top'] > 0 ) {
+                # 范围由统一范围对象计算（work/task/myTask 同口径）时传入 _scope_task_ids
+                $scopeTaskIds = !empty($param['_scope_task_ids']) && is_array($param['_scope_task_ids']) ? $param['_scope_task_ids'] : null;
                 $where = [];
                 $where['ishidden'] = 0;
-                $where['pid'] = 0;
+                # 仅在未使用统一范围时保留旧口径(pid=0)；统一范围已按规则纳入子任务
+                if (!$scopeTaskIds) {
+                    $where['pid'] = 0;
+                }
                 if (!empty($this->param['search'])) {
                     $taskSearch = ' (task.name like "%' . $this->param['search'] . '%" OR task.description like "%' . $this->param['search'] . '%")';
                 }
@@ -101,8 +106,9 @@ class TaskLogic
                     }
                     if (!empty($whereStr)) $whereStr = '(' . rtrim($whereStr, 'OR ') . ')';
                 }
-                # 截止日期
-                $timeWhere = $this->getTimeParam($param['time_type']);
+                # 截止日期：统一范围已按列表口径（myTaskTimeConditions）消化 time_type，不再叠加旧 getTimeParam，
+                # 否则 time_type=6（已延期）双口径求交会漏掉部分列表任务
+                $timeWhere = $scopeTaskIds ? '' : $this->getTimeParam($param['time_type']);
                 # 标签
                 $labelWhere = '';
                 if (!empty($param['label_id']) && is_array($param['label_id'])) {
@@ -122,6 +128,7 @@ class TaskLogic
                     ->where($whereStr)
                     ->where($taskSearch)
                     ->where($labelWhere)
+                    ->where($scopeTaskIds ? ['task.task_id' => ['in', $scopeTaskIds]] : [])
                     ->order('task.task_id desc')
                     ->select();
             } else {

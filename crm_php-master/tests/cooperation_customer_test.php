@@ -56,10 +56,25 @@ cooperationCheck(CooperationCustomerService::validate([
 
 cooperationCheck(CooperationCustomerService::periodOf(strtotime('2026-08-06 10:00:00')) === '2026Q3', '核实时间正确归属季度');
 cooperationCheck(CooperationCustomerService::sourceId(123) === 'customer:123', '同一企业使用稳定幂等来源键');
-cooperationCheck(!in_array('已联系', CooperationCustomerService::$stages, true), '合作阶段移除与活动记录重复的已联系');
-cooperationCheck(in_array('有效联系', CooperationCustomerService::$stages, true), '合作阶段包含独立的有效联系节点');
+cooperationCheck(CooperationCustomerService::STAGE_CONTACTED === '已联系', '已联系定义为独立常量');
+cooperationCheck(CooperationCustomerService::$stages === ['初筛', '已核实', '已联系', '有效联系', '洽谈中', '已合作', '暂缓', '不适合', '无法联系'], '完整阶段顺序包含已联系');
+cooperationCheck(CooperationCustomerService::$mainStages === ['初筛', '已核实', '已联系', '有效联系', '洽谈中', '已合作'], '主流程顺序为初筛→已核实→已联系→有效联系→洽谈中→已合作');
+cooperationCheck(CooperationCustomerService::validateTransition('已核实', '已联系') === '', '已核实允许推进到已联系');
+cooperationCheck(CooperationCustomerService::validateTransition('已联系', '有效联系') === '', '已联系允许推进到有效联系');
+cooperationCheck(CooperationCustomerService::validateTransition('已核实', '有效联系') !== '', '禁止已核实直接跳到有效联系');
+cooperationCheck(strpos(CooperationCustomerService::validateTransition('已核实', '有效联系'), '已联系') !== false, '跨级报错信息指明需经过已联系');
 cooperationCheck(CooperationCustomerService::validateTransition('初筛', '洽谈中') !== '', '主流程禁止从初筛跨级跳到洽谈中');
-cooperationCheck(CooperationCustomerService::validateTransition('已核实', '有效联系') === '', '主流程允许从已核实推进到有效联系');
+cooperationCheck(CooperationCustomerService::validateTransition('初筛', '有效联系') !== '', '主流程禁止从初筛直接跳到有效联系');
+cooperationCheck(in_array('有效联系', CooperationCustomerService::$stages, true), '合作阶段包含独立的有效联系节点');
+
+# 已联系阶段的核实资料口径：与已核实及后续阶段一致
+$contactedMissing = CooperationCustomerService::validate([
+    'cooperation_type' => '软件厂商',
+    'cooperation_stage' => '已联系',
+]);
+cooperationCheck(strpos($contactedMissing, '发现人') !== false, '进入已联系沿用已核实的完整核实资料要求');
+
+# 进入已联系不触发生效绩效：三个 sync 均以各自目标阶段为前置条件（真实行为由 db 集成测试验证）
 cooperationCheck(CooperationCustomerService::contactSourceId(123) === 'customer:123:effective_contact', '有效联系使用独立稳定幂等来源键');
 cooperationCheck(CooperationCustomerService::formalExchangeSourceId(123) === 'customer:123:formal_exchange', '正式交流使用独立稳定幂等来源键');
 

@@ -175,6 +175,9 @@
               placeholder="请填写核实依据；无实质依据的记录不能进入绩效审核" />
           </el-form-item>
         </template>
+        <template v-if="cooperationStageForm.cooperation_stage === contactedStage">
+          <div class="cooperation-stage-dialog__hint">已发生联系，但尚未达到有效联系标准。</div>
+        </template>
         <template v-else-if="[effectiveContactStage, negotiatingStage].includes(cooperationStageForm.cooperation_stage)">
           <div class="cooperation-stage-dialog__hint">
             <template v-if="cooperationStageForm.cooperation_stage === effectiveContactStage">
@@ -231,6 +234,7 @@ import DetailMixin from '../mixins/Detail'
 import {
   COOPERATION_MAIN_STAGES,
   COOPERATION_STAGES,
+  CONTACTED_STAGE,
   EFFECTIVE_CONTACT_STAGE,
   NEGOTIATING_STAGE,
   VERIFIED_STAGE,
@@ -318,6 +322,7 @@ export default {
       cooperationStageSubmitting: false,
       cooperationStages: COOPERATION_STAGES,
       verifiedStage: VERIFIED_STAGE,
+      contactedStage: CONTACTED_STAGE,
       effectiveContactStage: EFFECTIVE_CONTACT_STAGE,
       negotiatingStage: NEGOTIATING_STAGE,
       verifyResults: VERIFY_RESULTS,

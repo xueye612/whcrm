@@ -13,7 +13,7 @@
       </div>
       <div class="content">
         <members-dep
-          v-if="canUpdateWork"
+          v-if="canManage"
           :user-checked-data="userList"
           :close-dep="true"
           @popoverSubmit="userSelectChange">
@@ -38,7 +38,7 @@
           <span>{{ item.realname }}
           </span>
           <el-select
-            v-if="permission.manageTaskOwnerUser"
+            v-if="canManage"
             v-model="item.group_id"
             style="width: 120px;"
             size="mini"
@@ -50,7 +50,7 @@
               :value="val.id"/>
           </el-select>
           <i
-            v-if="canUpdateWork"
+            v-if="canManage"
             class="el-icon-close"
             @click="deleteUser(item, index)"/>
         </div>
@@ -82,7 +82,11 @@ export default {
     },
     workId: [Number, String],
     list: Array,
-    isOpen: [String, Number],
+    // 是否可管理成员（后端 work/work/read 下发的 can_manage_members）
+    canManage: {
+      type: Boolean,
+      default: false
+    },
     permission: {
       type: Object,
       default: () => {
@@ -98,15 +102,6 @@ export default {
       loading: false,
       userList: [],
       optionList: []
-    }
-  },
-
-  computed: {
-    /**
-     * 可以编辑项目
-     */
-    canUpdateWork() {
-      return this.isOpen != 1 && this.permission.setTaskOwnerUser
     }
   },
 

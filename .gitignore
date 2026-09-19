@@ -20,3 +20,21 @@ crm_web-master/dev-server.err.log
 screenshot_*.png
 crm_php-master/sql/local_backup_*.sql
 crm_web-master/tests/playwright_screenshots/
+
+# ThinkPHP 运行时（缓存/日志，本地测试产生，不入库）
+crm_php-master/runtime/
+
+# 本地发布产物（发布包与增量补丁，仅本地交付物）
+release-output/
+
+# 前端本地缓存与构建中间产物
+crm_web-master/.cache/
+crm_web-master/node_modules/.cache/
+
+# 浏览器测试截图与系统/IDE 临时文件
+*.png.tmp
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/
+*.swp

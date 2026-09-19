@@ -10,6 +10,7 @@ namespace app\work\model;
 use app\admin\controller\ApiCommon;
 use think\Db;
 use app\admin\model\Common;
+use app\work\logic\WorkMemberDiff;
 
 class Work extends Common
 {
@@ -78,8 +79,10 @@ class Work extends Common
 			$ownerData['owner_user_id']  = $ownerUserId;
            $group= Db::name('admin_group')->field(['id', 'title', 'rules', 'remark', 'system'])->where(['pid' => 5, 'types' => 7, 'status' => 1])->order('id','asc')->select();
 			$ownerData['group_id']       = !empty($param['group_id']) ? $param['group_id'] : $group[0]['id'];
-            # 创建项目下的相关成员
-			$this->addOwner($ownerData);
+            # 创建项目下的相关成员（失败必须回滚整个项目创建）
+			if ($this->addOwner($ownerData) === false) {
+				throw new \Exception($this->getError() ?: '项目成员初始化失败');
+			}
 
             # 提交事务
 			$this->commit();
@@ -322,6 +325,7 @@ class Work extends Common
 
     /**
      * 添加项目成员
+     * 以 work_user 为成员事实表，事务内增删；成功后同步冗余的 work.owner_user_id。
      *
      * @param $param
      * @return bool
@@ -331,51 +335,88 @@ class Work extends Common
      */
 	public function addOwner($param)
 	{
-		$workInfo   = $this->get($param['work_id']);
-		$oldOwner   = stringToArray($workInfo['owner_user_id']);
-		$owner_user = $newOwner = $param['owner_user_id'];
-		# 更新项目表中的项目成员
-		$this->where(['work_id' => $param['work_id']])->update(['owner_user_id' => arrayToString($newOwner)]);
-		# 差集，需删除的
-		$del_user_ids   = array_diff($oldOwner, $newOwner);
-		$create_user_id = !empty($param['create_user_id']) ? $param['create_user_id'] : '';
-		unset($param['create_user_id']);
-		$owner_user_arr = db('work_user')->where(['work_id' => $param['work_id']])->column('user_id');
-		foreach ($owner_user as $k=>$v) {
-			$data = [];
-			if (in_array($v,$owner_user_arr)) continue;
-			$data['work_id'] = $param['work_id'];
-			$data['user_id'] = $v;
-			$data['types'] = 0;
-			if ($v == $create_user_id) {
-				$data['types'] = 1;
-				$group_id = $param['group_id'];
-			} else {
-				# 默认角色
-				$group_id = !empty($param['group_id']) ? $param['group_id'] : db('admin_group')->where(['pid' => 5, 'system' => 1])->order('id asc')->value('id');
+		$workId   = (int)$param['work_id'];
+		$workInfo = $this->get($workId);
+		if (!$workInfo) {
+			$this->error = '项目不存在或已删除';
+			return false;
+		}
+		$createUserId = (int)$workInfo['create_user_id'];
+		# 以 work_user 事实表计算增删差集（不依赖可能漂移的 work.owner_user_id 冗余字段）
+		$existingUserIds = db('work_user')->where(['work_id' => $workId])->column('user_id');
+		$diff = WorkMemberDiff::resolve($existingUserIds, $param['owner_user_id'], $createUserId);
+		$newOwner   = $diff['target'];
+		$addUserIds = $diff['add'];
+		$delUserIds = $diff['del'];
+
+		# 停用用户不可新增（已存在成员不受影响）
+		if ($addUserIds) {
+			$validUserIds = Db::name('admin_user')->where(['id' => ['in', $addUserIds], 'status' => 1])->column('id');
+			foreach ($addUserIds as $userId) {
+				if (!in_array($userId, $validUserIds)) {
+					$this->error = '成员不存在或已停用';
+					return false;
+				}
 			}
-			$data['group_id'] = $group_id;
-			$saveData[] = $data;
 		}
-		$res = true;
-		if ($saveData && !db('work_user')->insertAll($saveData)) {
-			$res = false;
+		# 合法项目角色校验（内置管理角色或项目角色组）
+		$paramGroupId = !empty($param['group_id']) ? (int)$param['group_id'] : 0;
+		if ($paramGroupId > 0 && $paramGroupId !== workManagerGroupId()
+			&& !Db::name('admin_group')->where(['id' => $paramGroupId, 'pid' => 5, 'types' => 7])->count()) {
+			$this->error = '项目角色不合法';
+			return false;
 		}
-		if ($del_user_ids && !db('work_user')->where(['work_id' => $param['work_id'],'user_id' => ['in',$del_user_ids]])->delete()) {
-			$res = false;
+
+		Db::startTrans();
+		try {
+			# 默认角色
+			$defaultGroupId = Db::name('admin_group')->where(['pid' => 5, 'system' => 1])->order('id asc')->value('id');
+			$saveData = [];
+			foreach ($addUserIds as $userId) {
+				$data = [];
+				$data['work_id'] = $workId;
+				$data['user_id'] = $userId;
+				$data['types'] = ($userId === $createUserId) ? 1 : 0;
+				$groupId = $paramGroupId > 0 ? $paramGroupId : $defaultGroupId;
+				$data['group_id'] = $groupId;
+				$saveData[] = $data;
+			}
+			if ($saveData) Db::name('work_user')->insertAll($saveData);
+			# 差集删除基于事实表，创建人已由 resolve 排除
+			if ($delUserIds) {
+				db('work_user')->where(['work_id' => $workId, 'user_id' => ['in', $delUserIds]])->delete();
+			}
+			# 同步冗余的 work.owner_user_id（与事实表最终成员一致）
+			$this->where(['work_id' => $workId])->update(['owner_user_id' => arrayToString($newOwner)]);
+			Db::commit();
+			return true;
+		} catch(\Exception $e) {
+			Db::rollback();
+			$this->error = '操作失败，请重试';
+			return false;
 		}
-		return $res;
 	}
 
 	/**
      * 删除项目成员
+     * 事务内删除 work_user 并同步冗余的 work.owner_user_id。
      * @author yykun
      * @param
      * @return
      */	
 	public function delOwner($param,$userId)
 	{
-		$work_id = $param['work_id'];
+		$work_id = (int)$param['work_id'];
+		$workInfo = $this->get($work_id);
+		if (!$workInfo) {
+			$this->error = '项目不存在或已删除';
+			return false;
+		}
+		# 项目创建人不可被移除
+		if ((int)$param['owner_user_id'] === (int)$workInfo['create_user_id']) {
+			$this->error = '项目创建人不能移除';
+			return false;
+		}
 		$workUserInfo = db('work_user')->where(['work_id' => $work_id,'user_id' => $param['owner_user_id']])->find();
 		if (!$workUserInfo) {
 			$this->error = '数据不存在或已删除';
@@ -385,14 +426,15 @@ class Work extends Common
 			$this->error = '项目负责人不能删除';
 			return false;			
 		}
-		$res = db('work_user')->where(['id' => $workUserInfo['id']])->delete();
-
-		$owner_user_id[] = $param['owner_user_id'];
-		$workInfo = $this->get($param['work_id']);
-		$oldOwner = stringToArray($workInfo['owner_user_id']);
-		$newOwner = array_diff($oldOwner,$owner_user_id);
-		$resUpdate = $this->where(['work_id' => $work_id])->update(['owner_user_id' => arrayToString($newOwner)]);
-		if (!$res || !$resUpdate){
+		Db::startTrans();
+		try {
+			db('work_user')->where(['id' => $workUserInfo['id']])->delete();
+			# 以事实表剩余成员为准同步冗余（不从旧冗余值做差），删除操作同时校正历史漂移
+			$remaining = db('work_user')->where(['work_id' => $work_id])->column('user_id');
+			$this->where(['work_id' => $work_id])->update(['owner_user_id' => arrayToString($remaining)]);
+			Db::commit();
+		} catch (\Exception $e) {
+			Db::rollback();
 			$this->error = '删除失败，请重试！';
 			return false;
 		}

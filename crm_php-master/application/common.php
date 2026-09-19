@@ -2224,6 +2224,15 @@ function adminGroupTypes($user_id)
 }
 
 /**
+ * 内置项目管理角色ID（对应 work/work/groupList 输出的虚拟"管理"角色）。
+ * 该 ID 只表示项目内置管理员角色，不作为跨表的系统管理员判断依据。
+ */
+function workManagerGroupId()
+{
+    return 1;
+}
+
+/**
  * [权限数组]
  * @param ruleIds 当前人权限id
  * @return

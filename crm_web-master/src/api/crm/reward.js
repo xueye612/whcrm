@@ -14,6 +14,8 @@ export function rewardBusinessTypeStageListAPI(data) { return request({ url: 'cr
 export function rewardReviewAPI(data) { return request({ url: 'crm/reward/review', method: 'post', data }) }
 export function rewardBatchCreateAPI(data) { return request({ url: 'crm/reward/batchCreate', method: 'post', data }) }
 export function rewardBatchSettleAPI(data) { return request({ url: 'crm/reward/batchSettle', method: 'post', data }) }
+export function rewardIssueConfirmAPI(data) { return request({ url: 'crm/reward/issueConfirm', method: 'post', data }) }
+export function rewardBatchIssueConfirmAPI(data) { return request({ url: 'crm/reward/batchIssueConfirm', method: 'post', data }) }
 export function rewardOffsetAPI(data) { return request({ url: 'crm/reward/offset', method: 'post', data }) }
 export function rewardConfigSaveAPI(data) { return request({ url: 'crm/reward/configSave', method: 'post', data }) }
 export function rewardExpenseSaveAPI(data) { return request({ url: 'crm/reward/expenseSave', method: 'post', data }) }

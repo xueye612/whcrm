@@ -95,11 +95,11 @@ class work extends ApiCommon
         if (empty($param['name']))      return resultArray(['error' => '项目名称不能为空']);
         if (empty($param['cover_url'])) return resultArray(['error' => '请选择项目封面！']);
 
-        # 设置项目创建人和成员
+        # 设置项目创建人和成员（创建人必须包含在成员内）
 		$param['create_user_id'] = $userId;
-        $ownerUserId = !empty($param['owner_user_id']) ? $param['owner_user_id'] : [$userId];
-        if (!in_array($userId, $ownerUserId)) $owner_user_id[] = $userId;
-        $param['owner_user_id'] = $ownerUserId;
+        $ownerUserId = !empty($param['owner_user_id']) && is_array($param['owner_user_id']) ? $param['owner_user_id'] : [];
+        $ownerUserId[] = $userId;
+        $param['owner_user_id'] = array_values(array_unique($ownerUserId));
 
         $workId = $workModel->createData($param);
         if (!$workId) return resultArray(['error' => $workModel->getError()]);
@@ -166,17 +166,9 @@ class work extends ApiCommon
         $workInfo['ownerUser'] = db('admin_user')->field(['id', 'realname'])->whereIn('id', trim($workInfo['owner_user_id'], ','))->select();
 
         $workInfo['auth'] = $this->getRuleList($this->param['work_id'], $userId, $groupId);
-        # 下次升级
-        $userInfo=$this->userInfo;
-        $rule=db('work_user')
-            ->where('user_id',$userInfo['id'])
-            ->value('group_id');
-        $list=db('admin_rule')->where('name','manageTaskOwnerUser')->value('id');
-        $groupList = db('admin_group')->where(['pid' => 5, 'types' => 7, 'type' => 0,'id'=>$rule])->order('system desc')->value('rules');
-        if(!in_array($list,stringToArray($groupList))){
-            $workInfo['is_open']=1;
-        }
-       
+        # 成员管理能力单独下发；is_open 只表达项目可见性，不再承担权限展示开关
+        $workInfo['can_manage_members'] = $this->canManageProjectMembers((int)$this->param['work_id'], (int)$userId);
+
         return resultArray(['data' => $workInfo]);
     }
 
@@ -265,8 +257,9 @@ class work extends ApiCommon
         }
         $dataInfo=db('work')->where('work_id',$param['work_id'])->find();
         $workModel = model('Work');
-        # 权限判断
-        if (!$this->checkWorkOperationAuth('setWork', $param['work_id'], $userInfo['id'])) {
+        # 权限判断：系统管理员/创建人/项目管理员/含 setWork 权限的项目角色
+        if (!$this->canManageProjectMembers((int)$param['work_id'], (int)$userInfo['id'])) {
+            RecordActionLog($userInfo['id'], 'work', 'save', $dataInfo ? $dataInfo['name'] : '', '', '', '新增项目成员失败：无权操作');
             header('Content-Type:application/json; charset=utf-8');
             exit(json_encode(['code' => 102, 'error' => '无权操作！']));
         }
@@ -285,6 +278,7 @@ class work extends ApiCommon
             }
             return resultArray(['data'=>$list]);
         } else {
+            RecordActionLog($userInfo['id'], 'work', 'save', $dataInfo ? $dataInfo['name'] : '', '', '', '新增项目成员失败：'.$workModel->getError());
             return resultArray(['error'=>'操作失败']);
         }
     }
@@ -303,8 +297,10 @@ class work extends ApiCommon
             return resultArray(['error'=>'参数错误']);
         }
         $workModel = model('Work');
-        # 权限判断
-        if (!$this->checkWorkOperationAuth('setWork', $param['work_id'], $userInfo['id'])) {
+        # 权限判断：系统管理员/创建人/项目管理员/含 setWork 权限的项目角色
+        if (!$this->canManageProjectMembers((int)$param['work_id'], (int)$userInfo['id'])) {
+            $workInfo = db('work')->where('work_id', $param['work_id'])->find();
+            RecordActionLog($userInfo['id'], 'work', 'save', $workInfo ? $workInfo['name'] : '', '', '', '删除项目成员失败：无权操作');
             header('Content-Type:application/json; charset=utf-8');
             exit(json_encode(['code' => 102, 'error' => '无权操作！']));
         }
@@ -317,6 +313,7 @@ class work extends ApiCommon
             
             return resultArray(['data'=>'操作成功']);
         } else {
+            RecordActionLog($userInfo['id'], 'work', 'save', '', '', '', '删除项目成员失败：'.$workModel->getError());
             return resultArray(['error'=>$workModel->getError()]);
         }
     }
@@ -329,7 +326,12 @@ class work extends ApiCommon
     public function ownerList()
     {   
         $param = $this->param;
+        $userInfo = $this->userInfo;
         $workModel = model('Work');
+        # 指定项目时校验查看权限，防止枚举私有项目成员
+        if (!empty($param['work_id']) && !$workModel->checkWork((int)$param['work_id'], $userInfo['id'])) {
+            return resultArray(['error' => $workModel->getError() ?: '没有权限']);
+        }
         $list = $workModel->ownerList($param);
         return resultArray(['data'=>$list]);
     }
@@ -571,34 +573,52 @@ class work extends ApiCommon
 		if (!is_array($list) || !$work_id) {
             return resultArray(['error'=>'参数错误']);
         }
-        # 权限判断
-        if (!$this->checkWorkOperationAuth('setWork', $work_id, $userInfo['id'])) {
+        # 权限判断：系统管理员/创建人/项目管理员/含 setWork 权限的项目角色
+        if (!$this->canManageProjectMembers((int)$work_id, (int)$userInfo['id'])) {
             header('Content-Type:application/json; charset=utf-8');
             exit(json_encode(['code' => 102, 'error' => '无权操作！']));
         }
-//        if (!$workModel->isCheck('work','work','update',$param['work_id'],$userInfo['id'])) {
-//            header('Content-Type:application/json; charset=utf-8');
-//            exit(json_encode(['code'=>102,'error'=>'无权操作1']));
-//        }
-		foreach ($list as $value) {
-			$data = array();
-            $types = 0;
-			$data['work_id'] = $work_id;
-			$data['user_id'] = $value['user_id'];
-			$flag = db('work_user')->where($data)->find();
-
-			$data['group_id'] = $value['group_id'];
-            if ($value['group_id'] == 1) $types = 1; //项目管理员，不能删除
-            $data['types'] = $types;
-			if (!$flag) {
-				db('work_user')->insert($data);
-			} else {
-				db('work_user')->where(['work_id' => $work_id,'user_id' => $value['user_id']])->update($data);
-			}
-		}
+        # 合法项目角色集合（内置管理角色 + 项目角色组）
+        $legalGroupIds = Db::name('admin_group')->where(['pid' => 5, 'types' => 7])->column('id');
+        Db::startTrans();
+        try {
+            foreach ($list as $value) {
+                $data = array();
+                $types = 0;
+                $data['work_id'] = $work_id;
+                $data['user_id'] = (int)$value['user_id'];
+                $data['group_id'] = (int)$value['group_id'];
+                if (!in_array($data['group_id'], $legalGroupIds) && $data['group_id'] !== workManagerGroupId()) {
+                    throw new \Exception('项目角色不合法');
+                }
+                # 目标用户必须是有效（未停用）用户
+                if (!Db::name('admin_user')->where(['id' => $data['user_id'], 'status' => 1])->count()) {
+                    throw new \Exception('成员不存在或已停用');
+                }
+                $flag = db('work_user')->where(['work_id' => $data['work_id'], 'user_id' => $data['user_id']])->find();
+                if ($data['group_id'] === workManagerGroupId()) $types = 1; //项目管理员，不能删除
+                $data['types'] = $types;
+                if (!$flag) {
+                    db('work_user')->insert($data);
+                } else {
+                    # 项目创建人的管理员身份不可被覆盖
+                    if ((int)$flag['types'] === 1 && $data['group_id'] !== workManagerGroupId()) {
+                        $data['types'] = 1;
+                    }
+                    db('work_user')->where(['work_id' => $work_id,'user_id' => $value['user_id']])->update($data);
+                }
+            }
+            # 同步冗余的 work.owner_user_id（与 work_user 事实表同事务提交）
+            $ownerUserIds = db('work_user')->where(['work_id' => $work_id])->column('user_id');
+            Db::name('work')->where(['work_id' => $work_id])->update(['owner_user_id' => arrayToString($ownerUserIds)]);
+            Db::commit();
+        } catch (\Exception $e) {
+            Db::rollback();
+            return resultArray(['error' => $e->getMessage() ?: '操作失败']);
+        }
 		$dataList = db('work_user')->where(['work_id' => $work_id])->select();
 		return resultArray(['data'=>$dataList]);
-	} 
+	}
 
     /**
      * 项目下附件列表

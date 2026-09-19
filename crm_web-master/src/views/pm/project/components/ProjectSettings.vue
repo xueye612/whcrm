@@ -84,7 +84,7 @@
             v-show="tabType == 'member'"
             class="add-members">
             <members-dep
-              v-if="permission.setTaskOwnerUser && projectSetShow"
+              v-if="canManage && projectSetShow"
               :close-dep="true"
               :content-block="false"
               :user-checked-data="membersList"
@@ -122,7 +122,7 @@
                       :value="val.id"/>
                   </el-select>
                   <span
-                    v-if="permission.setTaskOwnerUser"
+                    v-if="canManage"
                     class="el-icon-close"
                     @click="deleteMember(item, index)"/>
                 </div>
@@ -175,6 +175,11 @@ export default {
     title: String,
     color: String,
     isOpen: [Number, String],
+    // 是否可管理成员（后端 work/work/read 下发的 can_manage_members）
+    canManage: {
+      type: Boolean,
+      default: false
+    },
     // 人员数据
     addMembersData: Array,
     name: {

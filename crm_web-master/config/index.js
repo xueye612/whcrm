@@ -11,9 +11,9 @@ module.exports = {
     assetsPublicPath: '/',
     proxyTable: (() => {
       // 本地调试后端地址：通过环境变量 CRM_PROXY_TARGET 指定，例如 PowerShell:
-      //   $env:CRM_PROXY_TARGET='<本机后端地址>'; npm run dev
-      // 未设置时默认使用本地地址
-      const apiProxyTarget = process.env.CRM_PROXY_TARGET || process.env.PROXY_TARGET || 'http://localhost'
+      //   $env:CRM_PROXY_TARGET='<后端地址>'; npm run dev   → 开发联调远程后端
+      // 未设置时默认走本地（127.0.0.1；不用 localhost，避免 Windows 解析为 IPv6 ::1 而 nginx 仅监听 IPv4 导致代理失败）
+      const apiProxyTarget = process.env.CRM_PROXY_TARGET || process.env.PROXY_TARGET || 'http://127.0.0.1'
       return {
         '/api': {
           target: apiProxyTarget,

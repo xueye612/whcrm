@@ -31,7 +31,12 @@ check(oaTask.includes('CASE WHEN t.status = 5 THEN 1 ELSE 0 END ASC'), 'OA 任�
 check(oaTask.includes('CASE WHEN t.stop_time = 0 THEN 1 ELSE 0 END ASC, t.stop_time ASC'), 'OA 任务列表应优先显示最早截止任务')
 check(oaTask.includes("Db::name('work_user')->where('user_id'"), 'OA 全部任务应包含用户加入项目的任务')
 check(oaTask.includes("$completeWhere['t.status'] = 5"), 'OA 完成数应复用当前查询条件')
-check(workTask.includes("$memberWorkSql = $memberWorkIds ? ' or task.work_id in ("), '项目工作台应自动纳入新加入项目')
+// r4 集成（D1-A）：“我的任务”默认范围改为 assigned（我负责+我参与），
+// Codex 基线的“项目成员任务可见性”（新加入项目自动纳入）移至 related 范围与 OA“全部”口径。
+check(!workTask.includes('memberWorkSql'), '我的任务默认 assigned 范围不再拼接成员项目 SQL（D1-A）')
+check(taskModel.includes("$q2->whereOr('task.work_id', 'in', $memberWorkIds);"), 'related 范围应纳入我所在项目的任务（项目成员任务可见性）')
+check(workTask.includes("elseif (!empty($param['only_participate'])) $scope = 'participated';"), '我的任务兼容旧参数 only_mine/only_participate')
+check(workTask.includes("else $scope = 'assigned';"), '我的任务后端默认 assigned（我负责+我参与）')
 check(taskModel.includes('$dataCount = $countQuery->count()'), '项目工作台数量应在状态和 W/R/K 筛选后统计')
 check(taskModel.includes('CASE WHEN task.status = 5 THEN 1 ELSE 0 END ASC'), '项目工作台应将已完成任务排在最后')
 check(taskModel.includes('$query->orderRaw($order)->select()'), '项目工作台的 CASE 排序应使用 orderRaw，避免 CASE 被转义为字段名')

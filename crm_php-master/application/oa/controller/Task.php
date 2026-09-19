@@ -186,7 +186,10 @@ class Task extends ApiCommon
                 ->where($map)
                 ->field('t.task_id,t.create_user_id,t.main_user_id,t.owner_user_id,t.status,t.priority,t.pid,t.start_time,t.stop_time,t.work_id,t.order_id,t.create_time,t.lable_id,t.name')
                 ->page($param['page'], $param['limit'])
-                ->order('CASE WHEN t.status = 5 THEN 1 ELSE 0 END ASC, CASE WHEN t.stop_time = 0 THEN 1 ELSE 0 END ASC, t.stop_time ASC, t.task_id DESC')
+                # 已完成置后、无截止时间置后、截止时间升序、ID 降序。
+                # 含 CASE 的排序表达式必须走 orderRaw：本版 ThinkPHP 的 order() 会把字符串按逗号拆分、
+                # 并把首个单词当字段名转义，'CASE WHEN ...' 会被转成 `CASE` 触发 Unknown column 'CASE'。
+                ->orderRaw('CASE WHEN t.status = 5 THEN 1 ELSE 0 END ASC, CASE WHEN t.stop_time = 0 THEN 1 ELSE 0 END ASC, t.stop_time ASC, t.task_id DESC')
                 ->select();
             $dataCount = db('task')
                 ->alias('t')
@@ -263,7 +266,10 @@ class Task extends ApiCommon
                 ->where($type)
                 ->where($map)
                 ->page($param['page'], $param['limit'])
-                ->order('CASE WHEN t.status = 5 THEN 1 ELSE 0 END ASC, CASE WHEN t.stop_time = 0 THEN 1 ELSE 0 END ASC, t.stop_time ASC, t.task_id DESC')
+                # 已完成置后、无截止时间置后、截止时间升序、ID 降序。
+                # 含 CASE 的排序表达式必须走 orderRaw：本版 ThinkPHP 的 order() 会把字符串按逗号拆分、
+                # 并把首个单词当字段名转义，'CASE WHEN ...' 会被转成 `CASE` 触发 Unknown column 'CASE'。
+                ->orderRaw('CASE WHEN t.status = 5 THEN 1 ELSE 0 END ASC, CASE WHEN t.stop_time = 0 THEN 1 ELSE 0 END ASC, t.stop_time ASC, t.task_id DESC')
                 ->select();
             $dataCount = db('task')->alias('t')->where($where)->where($type)->where($map)->count();
             $completeWhere = $where;

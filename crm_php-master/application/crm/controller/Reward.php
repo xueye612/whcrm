@@ -14,7 +14,7 @@ class Reward extends ApiCommon
 {
     public function _initialize()
     {
-        $action = ['permission' => [''], 'allow' => ['dictionary', 'candidatesave', 'candidatelist', 'candidateread', 'candidateupdate', 'candidatedelete', 'candidateauditlist', 'review', 'batchcreate', 'batchsettle', 'offset', 'configsave', 'expensesave', 'expenselist', 'approvalrequest', 'approvaldecide', 'approvalcheck', 'stageoffsetcalc', 'paymentrecord', 'paymentconfirm', 'rulelist', 'rulesave', 'ruletoggle', 'ruledelete', 'businesstypestagelist', 'manualrulelist', 'manualrulesave', 'manualruledelete']];
+        $action = ['permission' => [''], 'allow' => ['dictionary', 'candidatesave', 'candidatelist', 'candidateread', 'candidateupdate', 'candidatedelete', 'candidateauditlist', 'review', 'batchcreate', 'batchsettle', 'offset', 'configsave', 'expensesave', 'expenselist', 'approvalrequest', 'approvaldecide', 'approvalcheck', 'stageoffsetcalc', 'paymentrecord', 'paymentconfirm', 'issueconfirm', 'batchissueconfirm', 'rulelist', 'rulesave', 'ruletoggle', 'ruledelete', 'businesstypestagelist', 'manualrulelist', 'manualrulesave', 'manualruledelete']];
         Hook::listen('check_auth', $action);
         if (!in_array(strtolower(Request::instance()->action()), $action['permission'])) {
             parent::_initialize();
@@ -30,7 +30,9 @@ class Reward extends ApiCommon
             'statuses' => ['待审核','已通过','已驳回','已结算','已冲销','已作废'],
             'summary' => $isRewardAdmin ? $s->summary() : $this->relatedCandidateSummary((int)$this->userInfo['id']),
             'config' => RewardService::configStatus(),
+            # 两个能力字段均由服务端计算：is_reward_admin=全量可见管理员；can_issue_reward=可执行发放确认
             'is_reward_admin' => $isRewardAdmin,
+            'can_issue_reward' => $this->canManageCandidate((int)$this->userInfo['id']),
         ]]);
     }
 
@@ -303,10 +305,18 @@ class Reward extends ApiCommon
     {
         $param = $this->param;
         $canDeleteCandidate = $this->canDeleteCandidate((int)$this->userInfo['id']);
+        $canIssueCandidate = $this->canManageCandidate((int)$this->userInfo['id']);
         $scopeUserId = $this->isRewardVisibilityAdmin($this->userInfo) ? 0 : (int)$this->userInfo['id'];
         $hasUpdateUserCol = $this->rewardCandidateHasColumn('update_user_id');
+        $hasIssueCol = $this->rewardCandidateHasColumn('issue_status');
         $page = max(1, (int)($param['page'] ?? 1));
         $limit = max(1, min(200, (int)($param['limit'] ?? 50)));
+
+        # 发放范围：active(默认，排除已发放) | issued(仅已发放) | all(全部)——后端条件，前端不过滤
+        $issueScope = strtolower(trim((string)($param['issue_scope'] ?? 'active')));
+        if (!in_array($issueScope, ['active', 'issued', 'all'], true)) $issueScope = 'active';
+        if (!$hasIssueCol) $issueScope = 'all'; # 旧库无发放字段时不做发放过滤
+        $param['issue_scope'] = $issueScope;
 
         // 显式列出 reward_candidate 字段，不使用 r.*
         $baseFields = 'r.cand_id,r.source_type,r.source_ref,r.user_id,r.amount,r.reason,'
@@ -317,11 +327,13 @@ class Reward extends ApiCommon
         if ($this->rewardCandidateHasColumn('stage_name')) $baseFields .= ',r.stage_name';
         if ($this->rewardCandidateHasColumn('rule_id')) $baseFields .= ',r.rule_id';
         if ($hasUpdateUserCol) $baseFields .= ',r.update_user_id';
+        if ($hasIssueCol) $baseFields .= ',r.issue_status,r.issued_time,r.issued_user_id,r.issue_note';
         $joinFields = $baseFields
             . ',u.realname as user_name,c.name as customer_name,b.name as business_name,cu.realname as create_user_name';
         if ($hasUpdateUserCol) $joinFields .= ',uu.realname as update_user_name';
+        if ($hasIssueCol) $joinFields .= ',iu.realname as issued_user_name';
 
-        // COUNT 查询（独立 Query 对象）
+        // COUNT 查询（独立 Query 对象；与列表同一发放范围条件）
         $countQuery = $this->buildCandidateQuery($param, $scopeUserId);
         $total = $countQuery->count();
 
@@ -340,6 +352,9 @@ class Reward extends ApiCommon
         if ($hasUpdateUserCol) {
             $listQuery->join('__ADMIN_USER__ uu', 'r.update_user_id=uu.id', 'LEFT');
         }
+        if ($hasIssueCol) {
+            $listQuery->join('__ADMIN_USER__ iu', 'r.issued_user_id=iu.id', 'LEFT');
+        }
         $list = $listQuery->field($joinFields)
             ->order('r.cand_id desc')
             ->page($page, $limit)
@@ -357,11 +372,27 @@ class Reward extends ApiCommon
             } elseif (!isset($row['update_user_name'])) {
                 $row['update_user_name'] = '';
             }
+            if (!$hasIssueCol) {
+                $row['issue_status'] = 0;
+                $row['issued_time'] = 0;
+                $row['issued_user_id'] = 0;
+                $row['issue_note'] = '';
+            }
+            $row['issued_time_str'] = !empty($row['issued_time']) ? date('Y-m-d H:i:s', $row['issued_time']) : '';
+            if (!isset($row['issued_user_name'])) $row['issued_user_name'] = '';
+            $row['can_issue'] = $hasIssueCol && $canIssueCandidate
+                && (string)$row['status'] === RewardService::ST_SETTLED
+                && (int)$row['issue_status'] === 0;
             $row['can_edit'] = in_array($row['status'], [RewardService::ST_PENDING, RewardService::ST_REJECTED, RewardService::ST_SPECIAL], true)
                 || ($row['status'] === RewardService::ST_APPROVED && (int)($row['batch_id'] ?? 0) === 0);
             $row['can_delete'] = $canDeleteCandidate
                 && (string)($row['batch_status'] ?? '') !== '已结算'
                 && in_array($row['status'], [RewardService::ST_PENDING, RewardService::ST_REJECTED, RewardService::ST_SPECIAL, RewardService::ST_APPROVED, RewardService::ST_OFFSET], true);
+            # 已发放记录强制不可编辑、不可删除（仍可查看详情与筛选查询）
+            if ($hasIssueCol && (int)$row['issue_status'] === 1) {
+                $row['can_edit'] = false;
+                $row['can_delete'] = false;
+            }
         }
         unset($row);
         return resultArray(['data' => ['list' => $list, 'dataCount' => $total, 'stats' => $stats]]);
@@ -387,6 +418,11 @@ class Reward extends ApiCommon
             });
         }
         if (!empty($param['status'])) $q->where(['r.status' => $param['status']]);
+        # 发放范围：仅显式传参时过滤（candidateList 已保证无发放字段时传 all）；
+        # 相关汇总等旧调用不传 issue_scope，保持原口径不受影响
+        $issueScope = strtolower(trim((string)($param['issue_scope'] ?? '')));
+        if ($issueScope === 'active') $q->where('r.issue_status', 0);
+        elseif ($issueScope === 'issued') $q->where('r.issue_status', 1);
         if (!empty($param['user_id'])) $q->where(['r.user_id' => (int)$param['user_id']]);
         if (!empty($param['direction'])) {
             if ($param['direction'] === 'reward') $q->where('r.amount', '>=', 0);
@@ -455,25 +491,23 @@ class Reward extends ApiCommon
         return in_array($userId, $authIds);
     }
 
-    /** 奖励管理员可查看全部奖惩，其余账号仅查看本人相关数据。
-     *  管理员口径：指定账号(15628812133)、超级管理员、拥有 crm/reward/update 权限的人员
-     *  （与 canManageCandidate 一致：能审核/编辑全部候选的人必须能看到全部候选）。 */
+    /**
+     * 奖惩管理员统一口径（全量可见 + 管理）：
+     * 1. canManageCandidate 口径：超级管理员 + 拥有 crm/reward/update 权限的用户；
+     * 2. 历史指定账号（15628812133）保留兼容，但不再是唯一全量可见账号。
+     * 列表、详情、审计、编辑、删除、审核、发放确认共用该口径，避免二次拒绝合法奖惩管理员。
+     */
     private function isRewardVisibilityAdmin($userInfo)
     {
+        if ($this->canManageCandidate((int)($userInfo['id'] ?? 0))) return true;
         $adminLogin = '15628812133';
         if ((string)($userInfo['username'] ?? '') === $adminLogin || (string)($userInfo['mobile'] ?? '') === $adminLogin) {
             return true;
         }
         $userId = (int)($userInfo['id'] ?? 0);
         if ($userId <= 0) return false;
-        if (isSuperAdministrators($userId)) return true;
         $account = Db::name('admin_user')->where('id', $userId)->field('username,mobile')->find();
-        if ($account && ((string)$account['username'] === $adminLogin || (string)$account['mobile'] === $adminLogin)) {
-            return true;
-        }
-        $userModel = new \app\admin\model\User();
-        $authIds = (array)$userModel->getUserByPer('crm', 'reward', 'update');
-        return in_array($userId, $authIds);
+        return $account && ((string)$account['username'] === $adminLogin || (string)$account['mobile'] === $adminLogin);
     }
 
     /** 判断候选记录是否与当前账号相关。 */
@@ -828,6 +862,7 @@ class Reward extends ApiCommon
         $param = $this->param;
         $candId = (int)($param['cand_id'] ?? 0);
         if ($candId <= 0) return resultArray(['error' => '参数错误']);
+        $hasIssueCol = $this->rewardCandidateHasColumn('issue_status');
         $readFields = 'r.cand_id,r.source_type,r.source_ref,r.user_id,r.amount,r.reason,'
             . 'r.evidence_note,r.rules_version,r.status,r.occurred_time,'
             . 'r.create_user_id,r.create_time,r.update_time,'
@@ -837,17 +872,39 @@ class Reward extends ApiCommon
         if ($this->rewardCandidateHasColumn('stage_name')) $readFields .= ',r.stage_name';
         if ($this->rewardCandidateHasColumn('rule_id')) $readFields .= ',r.rule_id';
         if ($this->rewardCandidateHasColumn('manual_rule_id')) $readFields .= ',r.manual_rule_id';
-        $row = Db::name('reward_candidate')->alias('r')
+        if ($hasIssueCol) $readFields .= ',r.issue_status,r.issued_time,r.issued_user_id,r.issue_note';
+        $query = Db::name('reward_candidate')->alias('r')
             ->join('__ADMIN_USER__ u', 'r.user_id=u.id', 'LEFT')
             ->join('__CRM_CUSTOMER__ c', 'r.customer_id=c.customer_id', 'LEFT')
-            ->join('__CRM_BUSINESS__ b', 'r.business_id=b.business_id', 'LEFT')
-            ->field($readFields)
+            ->join('__CRM_BUSINESS__ b', 'r.business_id=b.business_id', 'LEFT');
+        if ($hasIssueCol) $query->join('__ADMIN_USER__ iu', 'r.issued_user_id=iu.id', 'LEFT');
+        $row = $query->field($readFields . ($hasIssueCol ? ',iu.realname as issued_user_name' : ''))
             ->where(['r.cand_id' => $candId])->find();
         if (!$row) return resultArray(['error' => '候选不存在']);
         if (!$this->candidateVisibleToUser($row, $this->userInfo)) return resultArray(['error' => '无权查看该奖惩候选']);
         $row['occurred_date'] = !empty($row['occurred_time']) ? date('Y-m-d', $row['occurred_time'])
             : (!empty($row['create_time']) ? date('Y-m-d', $row['create_time']) : '');
         $row['direction'] = (float)$row['amount'] < 0 ? '处罚' : '奖励';
+        if (!$hasIssueCol) {
+            $row['issue_status'] = 0;
+            $row['issued_time'] = 0;
+            $row['issued_user_id'] = 0;
+            $row['issue_note'] = '';
+        }
+        $row['issued_time_str'] = !empty($row['issued_time']) ? date('Y-m-d H:i:s', $row['issued_time']) : '';
+        if (!isset($row['issued_user_name'])) $row['issued_user_name'] = '';
+        $row['can_issue'] = $hasIssueCol && $this->canManageCandidate((int)$this->userInfo['id'])
+            && (string)$row['status'] === RewardService::ST_SETTLED
+            && (int)$row['issue_status'] === 0;
+        $row['can_edit'] = in_array($row['status'], [RewardService::ST_PENDING, RewardService::ST_REJECTED, RewardService::ST_SPECIAL], true)
+            || ($row['status'] === RewardService::ST_APPROVED && (int)($row['batch_id'] ?? 0) === 0);
+        $row['can_delete'] = $this->canDeleteCandidate((int)$this->userInfo['id'])
+            && (int)($row['batch_id'] ?? 0) === 0
+            && in_array($row['status'], [RewardService::ST_PENDING, RewardService::ST_REJECTED, RewardService::ST_SPECIAL, RewardService::ST_APPROVED, RewardService::ST_OFFSET], true);
+        if ($hasIssueCol && (int)$row['issue_status'] === 1) {
+            $row['can_edit'] = false;
+            $row['can_delete'] = false;
+        }
         return resultArray(['data' => $row]);
     }
 
@@ -881,6 +938,10 @@ class Reward extends ApiCommon
             // 已通过且已进入批次（batch_id > 0）禁止编辑
             if ($c['status'] === RewardService::ST_APPROVED && (int)($c['batch_id'] ?? 0) > 0) {
                 throw new \Exception('已进入结算批次的记录不允许编辑');
+            }
+            // 已发放的记录禁止编辑（发放确认不可被编辑撤销）
+            if ($this->rewardCandidateHasColumn('issue_status') && (int)($c['issue_status'] ?? 0) === 1) {
+                throw new \Exception('已发放的奖惩记录不允许编辑');
             }
 
             // 构建更新数据
@@ -1016,6 +1077,10 @@ class Reward extends ApiCommon
             if (!in_array((string)$candidate['status'], $allowedStatuses, true)) {
                 throw new \Exception('当前状态（' . $candidate['status'] . '）不能删除，请使用冲销或更正流程');
             }
+            // 已发放的记录禁止删除（保留完整发放审计链）
+            if ($this->rewardCandidateHasColumn('issue_status') && (int)($candidate['issue_status'] ?? 0) === 1) {
+                throw new \Exception('已发放的奖惩记录不能删除');
+            }
 
             $now = time();
             $offsets = Db::name('reward_offset')->where(['cand_id' => $candId])->select();
@@ -1059,6 +1124,181 @@ class Reward extends ApiCommon
             Db::rollback();
             return resultArray(['error' => $e->getMessage()]);
         }
+    }
+
+    /**
+     * 发放确认：对已完成结算（status=已结算）的奖惩记录做简单发放确认。
+     * - 仅超级管理员或拥有 crm/reward/update 权限的人员可操作（服务端独立鉴权，不信前端）
+     * - 仅 status=已结算 可确认；待审核/待专项审批/已驳回/已通过未结算/已冲销/已作废 一律拒绝
+     * - 幂等：已发放记录重复确认直接返回，不修改发放人、发放时间和备注
+     * - 不改变现有 status 业务状态；发放写入与审计日志同事务
+     */
+    public function issueConfirm()
+    {
+        $param = $this->param; $userInfo = $this->userInfo;
+        if (!$this->canManageCandidate((int)$userInfo['id'])) {
+            return resultArray(['error' => '无权操作发放确认']);
+        }
+        $candId = (int)($param['cand_id'] ?? 0);
+        if ($candId <= 0) return resultArray(['error' => '参数错误']);
+        $note = trim((string)($param['issue_note'] ?? ''));
+        if (mb_strlen($note, 'UTF-8') > 200) return resultArray(['error' => '发放备注最多200字']);
+
+        if (!$this->rewardCandidateHasColumn('issue_status')) {
+            return resultArray(['error' => '发放确认功能需要数据库迁移，请联系管理员执行迁移']);
+        }
+
+        Db::startTrans();
+        try {
+            $c = Db::name('reward_candidate')->where(['cand_id' => $candId])->lock(true)->find();
+            if (!$c) throw new \Exception('候选记录不存在');
+            if (!$this->candidateVisibleToUser($c, $userInfo)) throw new \Exception('无权操作该奖惩候选');
+            if ((int)$c['issue_status'] === 1) {
+                # 幂等：不覆盖首次确认写入的发放人、时间和备注
+                Db::commit();
+                return resultArray(['data' => [
+                    'cand_id' => $candId, 'issue_status' => 1, 'already_issued' => true,
+                    'issued_time' => (int)$c['issued_time'], 'issued_user_id' => (int)$c['issued_user_id'],
+                ]]);
+            }
+            if ((string)$c['status'] !== RewardService::ST_SETTLED) {
+                throw new \Exception('仅已结算的奖惩记录可以确认发放');
+            }
+
+            $now = time();
+            $r = $this->persistIssueConfirmation($c, $note, $userInfo, $now);
+            Db::commit();
+            if ($r === false) {
+                # 并发兜底：条件更新未命中，读取既有确认信息按幂等返回
+                $again = Db::name('reward_candidate')->where(['cand_id' => $candId])->find();
+                return resultArray(['data' => [
+                    'cand_id' => $candId, 'issue_status' => 1, 'already_issued' => true,
+                    'issued_time' => (int)($again['issued_time'] ?? 0), 'issued_user_id' => (int)($again['issued_user_id'] ?? 0),
+                ]]);
+            }
+            return resultArray(['data' => ['cand_id' => $candId, 'issue_status' => 1, 'already_issued' => false, 'issued_time' => $now]]);
+        } catch (\Exception $e) {
+            Db::rollback();
+            return resultArray(['error' => $e->getMessage()]);
+        }
+    }
+
+    /**
+     * 发放确认落库核心（单条/批量共用；调用方负责事务与状态检查）。
+     * 条件更新兜底并发；审计与系统日志同事务写入；失败抛异常回滚。
+     * @return bool false=并发时已被其它请求确认（未写入）
+     */
+    private function persistIssueConfirmation($c, $note, $userInfo, $now)
+    {
+        $candId = (int)$c['cand_id'];
+        $update = [
+            'issue_status' => 1,
+            'issued_time' => $now,
+            'issued_user_id' => (int)$userInfo['id'],
+            'issue_note' => $note,
+        ];
+        # 条件更新兜底并发：仅 issue_status=0 时写入，避免并发重复确认互相覆盖
+        $affected = Db::name('reward_candidate')->where(['cand_id' => $candId, 'issue_status' => 0])->update($update);
+        if ((int)$affected === 0) return false;
+
+        Db::name('reward_candidate_audit')->insert([
+            'cand_id' => $candId,
+            'operation_type' => 'issue_confirm',
+            'old_data_json' => json_encode([
+                'issue_status' => 0, 'status' => $c['status'], 'amount' => (float)$c['amount'],
+            ], JSON_UNESCAPED_UNICODE),
+            'new_data_json' => json_encode([
+                'issue_status' => 1, 'issued_time' => $now, 'issued_user_id' => (int)$userInfo['id'],
+                'issue_note' => $note, 'cand_no' => 'RC-' . str_pad((string)$candId, 6, '0', STR_PAD_LEFT),
+            ], JSON_UNESCAPED_UNICODE),
+            'change_reason' => $note !== '' ? '发放确认：' . $note : '发放确认',
+            'operator_user_id' => (int)$userInfo['id'],
+            'operator_name' => $userInfo['realname'] ?? '',
+            'operation_time' => $now,
+            'request_ip' => Request::instance()->ip(),
+            'create_time' => $now,
+        ]);
+        SystemActionLog($userInfo['id'], 'crm_reward', 'reward', $candId, 'issueConfirm',
+            '奖惩发放确认', '', '',
+            '确认人' . ($userInfo['realname'] ?? '') .
+            '发放 RC-' . str_pad((string)$candId, 6, '0', STR_PAD_LEFT) .
+            '，金额=' . (float)$c['amount'] .
+            ($note !== '' ? '，备注：' . $note : ''));
+        return true;
+    }
+
+    /**
+     * 批量发放确认：勾选多条记录一次性确认（同一备注、同一事务）。
+     * - 权限/状态门槛与单条一致：仅奖惩管理员；仅已结算且未发放的记录会被确认
+     * - 已发放的按幂等跳过（不修改原确认信息）；未结算/不存在/无权的逐条记为失败并说明原因
+     * - 全部记录一个事务：任一 DB 异常整体回滚，不产生半批量
+     * - 每条成功记录独立写入审计与系统日志
+     */
+    public function batchIssueConfirm()
+    {
+        $param = $this->param; $userInfo = $this->userInfo;
+        if (!$this->canManageCandidate((int)$userInfo['id'])) {
+            return resultArray(['error' => '无权操作发放确认']);
+        }
+        $candIds = $param['cand_ids'] ?? ($param['cand_id'] ?? []);
+        if (is_string($candIds)) $candIds = array_filter(explode(',', $candIds));
+        if (!is_array($candIds) || !count($candIds)) return resultArray(['error' => '请选择要确认发放的记录']);
+        $candIds = array_slice(array_unique(array_map('intval', $candIds)), 0, 200);
+        $note = trim((string)($param['issue_note'] ?? ''));
+        if (mb_strlen($note, 'UTF-8') > 200) return resultArray(['error' => '发放备注最多200字']);
+
+        if (!$this->rewardCandidateHasColumn('issue_status')) {
+            return resultArray(['error' => '发放确认功能需要数据库迁移，请联系管理员执行迁移']);
+        }
+
+        $now = time();
+        $results = []; $okCount = 0; $skipCount = 0; $failCount = 0;
+        Db::startTrans();
+        try {
+            foreach ($candIds as $candId) {
+                if ($candId <= 0) continue;
+                $c = Db::name('reward_candidate')->where(['cand_id' => $candId])->lock(true)->find();
+                if (!$c) {
+                    $results[] = ['cand_id' => $candId, 'status' => 'not_found', 'reason' => '记录不存在'];
+                    $failCount++;
+                    continue;
+                }
+                if (!$this->candidateVisibleToUser($c, $userInfo)) {
+                    $results[] = ['cand_id' => $candId, 'status' => 'forbidden', 'reason' => '无权操作该记录'];
+                    $failCount++;
+                    continue;
+                }
+                if ((int)$c['issue_status'] === 1) {
+                    # 幂等跳过：不修改首次确认写入的发放人、时间和备注
+                    $results[] = ['cand_id' => $candId, 'status' => 'already_issued', 'reason' => '已发放，跳过'];
+                    $skipCount++;
+                    continue;
+                }
+                if ((string)$c['status'] !== RewardService::ST_SETTLED) {
+                    $results[] = ['cand_id' => $candId, 'status' => 'not_settled', 'reason' => '当前状态：' . $c['status']];
+                    $failCount++;
+                    continue;
+                }
+                $r = $this->persistIssueConfirmation($c, $note, $userInfo, $now);
+                if ($r === false) {
+                    $results[] = ['cand_id' => $candId, 'status' => 'already_issued', 'reason' => '并发确认，跳过'];
+                    $skipCount++;
+                    continue;
+                }
+                $results[] = ['cand_id' => $candId, 'status' => 'issued', 'reason' => ''];
+                $okCount++;
+            }
+            Db::commit();
+        } catch (\Exception $e) {
+            Db::rollback();
+            return resultArray(['error' => '批量发放确认失败（已整体回滚）：' . $e->getMessage()]);
+        }
+        return resultArray(['data' => [
+            'results' => $results,
+            'success_count' => $okCount,
+            'skipped_count' => $skipCount,
+            'failed_count' => $failCount,
+        ]]);
     }
 
     /** 奖惩候选修改记录列表 */

@@ -22,15 +22,16 @@ export const VERIFY_REQUIRED_FIELDS = [
 
 export const HOSPITAL_TYPE = '医院客户'
 export const VERIFIED_STAGE = '已核实'
+export const CONTACTED_STAGE = '已联系'
 export const EFFECTIVE_CONTACT_STAGE = '有效联系'
 export const NEGOTIATING_STAGE = '洽谈中'
-export const COOPERATION_STAGES = ['初筛', '已核实', EFFECTIVE_CONTACT_STAGE, '洽谈中', '已合作', '暂缓', '不适合', '无法联系']
-export const COOPERATION_MAIN_STAGES = ['初筛', '已核实', EFFECTIVE_CONTACT_STAGE, '洽谈中', '已合作']
+export const COOPERATION_STAGES = ['初筛', '已核实', CONTACTED_STAGE, EFFECTIVE_CONTACT_STAGE, '洽谈中', '已合作', '暂缓', '不适合', '无法联系']
+export const COOPERATION_MAIN_STAGES = ['初筛', '已核实', CONTACTED_STAGE, EFFECTIVE_CONTACT_STAGE, '洽谈中', '已合作']
 export const VERIFY_RESULTS = ['推荐跟进', '储备观察', '不建议联系']
 
-/** 已进入实质跟进的客户，在详情中优先展示合作与核实信息；兼容历史“已联系”数据。 */
+/** 已进入实质跟进的客户，在详情中优先展示合作与核实信息；“已联系”为正式阶段（不再是仅历史兼容值）。 */
 export function shouldPrioritizeCooperation(stage) {
-  return [VERIFIED_STAGE, EFFECTIVE_CONTACT_STAGE, '已联系'].includes(stage)
+  return [VERIFIED_STAGE, CONTACTED_STAGE, EFFECTIVE_CONTACT_STAGE].includes(stage)
 }
 
 export function hasFieldValue(value) {
@@ -57,6 +58,7 @@ export function getCooperationStageTagType(stage) {
   if (stage === '已合作') return 'success'
   if (['暂缓', '初筛'].includes(stage)) return 'warning'
   if (['不适合', '无法联系'].includes(stage)) return 'danger'
+  if (stage === CONTACTED_STAGE) return 'info'
   return ''
 }
 

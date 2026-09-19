@@ -17,8 +17,11 @@
         <el-option label="已完成" value="5"/>
         <el-option label="已延期" value="delayed"/>
       </el-select>
-      <el-select v-model="quickFilter.owner_user_id" placeholder="负责人" clearable filterable size="mini" style="width:120px;flex-shrink:0">
-        <el-option v-for="u in memberOptions" :key="u.id" :label="u.realname" :value="u.id"/>
+      <el-select v-model="quickFilter.main_user_id" placeholder="负责人" clearable filterable size="mini" style="width:110px;flex-shrink:0">
+        <el-option v-for="u in memberOptions" :key="'m'+u.id" :label="u.realname" :value="u.id"/>
+      </el-select>
+      <el-select v-model="quickFilter.owner_user_id" placeholder="参与人" clearable filterable size="mini" style="width:110px;flex-shrink:0">
+        <el-option v-for="u in memberOptions" :key="'o'+u.id" :label="u.realname" :value="u.id"/>
       </el-select>
       <el-select v-model="quickFilter.time_type" placeholder="时间" clearable size="mini" style="width:90px;flex-shrink:0">
         <el-option label="今天" value="today"/>
@@ -48,19 +51,35 @@
         <el-option label="K3" value="K3"/>
         <el-option label="K4" value="K4"/>
       </el-select>
-      <el-radio-group v-model="mineScope" size="mini" class="scope-segment">
-        <el-radio-button label="all">全部</el-radio-button>
-        <el-radio-button label="mine">我负责的</el-radio-button>
-        <el-radio-button label="participate">我参与的</el-radio-button>
-      </el-radio-group>
+      <el-select v-model="scopeValue" size="mini" style="width:120px;flex-shrink:0" class="scope-segment" placeholder="范围" @change="onScopeChange">
+        <el-option label="我负责+参与" value="assigned"/>
+        <el-option label="全部相关" value="related"/>
+        <el-option label="我负责的" value="responsible"/>
+        <el-option label="我参与的" value="participated"/>
+        <el-option label="我创建的" value="created"/>
+        <el-option label="待我验收" value="pending_acceptance"/>
+        <el-option v-if="canViewAllTasks" label="全部任务" value="all"/>
+      </el-select>
+      <el-select
+        v-if="canViewAllTasks && scopeValue !== 'all'"
+        v-model="viewUserId"
+        placeholder="查看人员"
+        clearable
+        filterable
+        size="mini"
+        style="width:110px;flex-shrink:0"
+        @change="getList">
+        <el-option v-for="u in memberOptions" :key="'v'+u.id" :label="u.realname" :value="u.id"/>
+      </el-select>
       <el-button size="mini" type="primary" @click="getList">查询</el-button>
       <el-button size="mini" @click="resetQuickFilter">重置</el-button>
       <el-button size="mini" icon="el-icon-setting" @click="screeningShow = true">更多筛选<span v-if="screeningCount"> {{ screeningCount }}</span></el-button>
       <el-tooltip content="显示/隐藏已完成任务" placement="bottom">
         <span class="completed-toggle">
-          <el-switch v-model="showCompleted" active-text="已完成" inactive-text="" />
+          <el-switch v-model="showCompleted" active-text="已完成" inactive-text="" @change="getList"/>
         </span>
       </el-tooltip>
+      <span v-if="scopeLabel" class="scope-total-badge">{{ scopeLabel }} · 共 {{ totalCount }} 项</span>
       <span v-if="activeFilterCount" class="filter-count-badge">{{ activeFilterCount }} 项</span>
       <div class="toolbar-right">
         <el-dropdown trigger="click" @command="filterClick">
@@ -166,6 +185,12 @@
                 </div>
                 <div class="card-row-2">
                   <span v-if="element.sourceType" class="task-source-tag">{{ element.sourceType }}</span>
+                  <span v-if="element.pname" :title="'父任务：' + element.pname" class="card-meta-item card-parent-name">
+                    <i class="el-icon-top"/> {{ element.pname }}
+                  </span>
+                  <span v-if="element.work_name" :title="'所属项目：' + element.work_name" class="card-meta-item">
+                    <i class="el-icon-folder-opened"/> {{ element.work_name }}
+                  </span>
                   <el-tooltip v-if="(element.initW || element.init_w) || (element.initR || element.init_r) || (element.initK || element.init_k)" :content="wrkTooltip(element)" placement="top">
                     <span class="task-wr-compact">
                       {{ [element.initW || element.init_w, element.initR || element.init_r, element.initK || element.init_k].filter(Boolean).join(' \u00B7 ') }}
@@ -286,10 +311,14 @@ export default {
         value: 5
       }],
       searchKeyword: '',
-      mineScope: 'all',
+      scopeValue: 'assigned',
+      viewUserId: '',
+      isAdmin: false,
+      canViewAllTasks: false,
       showCompleted: false,
       quickFilter: {
         status: '',
+        main_user_id: '',
         owner_user_id: '',
         time_type: '',
         init_w: '',
@@ -318,16 +347,40 @@ export default {
   },
 
   computed: {
+    scopeLabel() {
+      var labelMap = {
+        assigned: '我负责+参与',
+        related: '全部相关',
+        responsible: '我负责的',
+        participated: '我参与的',
+        created: '我创建的',
+        pending_acceptance: '待我验收',
+        all: '全部任务'
+      }
+      var label = labelMap[this.scopeValue] || '我负责+参与'
+      if (this.canViewAllTasks && this.viewUserId && this.scopeValue !== 'all') {
+        var vid = this.viewUserId
+        var user = this.memberOptions.find(function(u) { return u.id === vid })
+        if (user) label += ' · ' + user.realname
+      }
+      return label
+    },
+    totalCount() {
+      if (!this.taskList.length) return 0
+      return this.taskList[0].total_count || 0
+    },
     activeFilterCount() {
       var c = 0
       if (this.searchKeyword) c++
       if (this.quickFilter.status) c++
+      if (this.quickFilter.main_user_id) c++
       if (this.quickFilter.owner_user_id) c++
       if (this.quickFilter.time_type) c++
       if (this.quickFilter.init_w) c++
       if (this.quickFilter.init_r) c++
       if (this.quickFilter.init_k) c++
-      if (this.mineScope !== 'all') c++
+      if (this.scopeValue !== 'assigned') c++
+      if (this.viewUserId) c++
       if (this.screeningValue.userIds && this.screeningValue.userIds.length) c++
       if (this.screeningValue.tagIds && this.screeningValue.tagIds.length) c++
       return c
@@ -438,10 +491,19 @@ export default {
       }, 400)
     },
 
+    /**
+     * 切换查看范围：管理员切到"全部任务"时清空指定人员
+     */
+    onScopeChange() {
+      if (this.scopeValue === 'all') this.viewUserId = ''
+      this.getList()
+    },
+
     resetQuickFilter() {
       this.searchKeyword = ''
-      this.mineScope = 'all'
-      this.quickFilter = { status: '', owner_user_id: '', time_type: '', init_w: '', init_r: '', init_k: '' }
+      this.scopeValue = 'assigned'
+      this.viewUserId = ''
+      this.quickFilter = { status: '', main_user_id: '', owner_user_id: '', time_type: '', init_w: '', init_r: '', init_k: '' }
       this.screeningValue = { userIds: [], timeId: '', tagIds: [] }
       this.getList()
     },
@@ -486,6 +548,9 @@ export default {
         search: this.searchKeyword,
         sort_field: this.filterValue.sort,
         completed_task: this.filterValue.completed_task,
+        scope: this.scopeValue,
+        view_user_id: this.viewUserId || '',
+        main_user_id: this.quickFilter.main_user_id || '',
         owner_user_id: this.quickFilter.owner_user_id ? [this.quickFilter.owner_user_id] : this.screeningValue.userIds,
         time_type: this.quickFilter.time_type || this.screeningValue.timeId,
         label_id: this.screeningValue.tagIds,
@@ -493,8 +558,7 @@ export default {
         init_w: this.quickFilter.init_w,
         init_r: this.quickFilter.init_r,
         init_k: this.quickFilter.init_k,
-        only_mine: this.mineScope === 'mine' ? 1 : 0,
-        only_participate: this.mineScope === 'participate' ? 1 : 0
+        include_done: this.showCompleted ? 1 : 0
       })
         .then(res => {
           for (const item of res.data) {
@@ -510,6 +574,15 @@ export default {
             }
           }
           this.taskList = res.data
+          // 后端在分组元信息中下发服务端计算的能力标志：
+          // can_view_all_tasks 决定"全部任务"入口；is_admin 为兼容保留
+          if (res.data.length && res.data[0].can_view_all_tasks !== undefined) {
+            this.canViewAllTasks = res.data[0].can_view_all_tasks == 1
+            this.isAdmin = res.data[0].can_view_all_tasks == 1 || res.data[0].is_admin == 1
+          } else if (res.data.length && res.data[0].is_admin !== undefined) {
+            this.isAdmin = res.data[0].is_admin == 1
+            this.canViewAllTasks = this.isAdmin
+          }
           this.loading = false
         })
         .catch(() => {
@@ -730,9 +803,17 @@ export default {
         search: this.searchKeyword,
         sort_field: this.filterValue.sort,
         completed_task: this.filterValue.completed_task,
-        owner_user_id: this.screeningValue.userIds,
-        time_type: this.screeningValue.timeId,
-        label_id: this.screeningValue.tagIds
+        scope: this.scopeValue,
+        view_user_id: this.viewUserId || '',
+        main_user_id: this.quickFilter.main_user_id || '',
+        owner_user_id: this.quickFilter.owner_user_id ? [this.quickFilter.owner_user_id] : this.screeningValue.userIds,
+        time_type: this.quickFilter.time_type || this.screeningValue.timeId,
+        label_id: this.screeningValue.tagIds,
+        status: this.quickFilter.status,
+        init_w: this.quickFilter.init_w,
+        init_r: this.quickFilter.init_r,
+        init_k: this.quickFilter.init_k,
+        include_done: this.showCompleted ? 1 : 0
       })
         .then(res => {
           downloadExcelWithResData(res)
@@ -864,6 +945,22 @@ export default {
   color: #fff;
   font-size: var(--task-font-xs);
   flex-shrink: 0;
+}
+.scope-total-badge {
+  display: inline-block;
+  padding: 2px 10px;
+  border-radius: 10px;
+  background: #f0f2f5;
+  color: #606266;
+  font-size: var(--task-font-xs);
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.card-parent-name {
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* ===== 看板区域 ===== */

@@ -13,6 +13,7 @@ class CooperationCustomerService
 {
     const TYPE_HOSPITAL = '医院客户';
     const STAGE_VERIFIED = '已核实';
+    const STAGE_CONTACTED = '已联系';
     const STAGE_EFFECTIVE_CONTACT = '有效联系';
     const STAGE_NEGOTIATING = '洽谈中';
     const SOURCE_TYPE = 'cooperation_customer_verify';
@@ -26,10 +27,10 @@ class CooperationCustomerService
     ];
 
     public static $stages = [
-        '初筛', '已核实', '有效联系', '洽谈中', '已合作', '暂缓', '不适合', '无法联系',
+        '初筛', '已核实', '已联系', '有效联系', '洽谈中', '已合作', '暂缓', '不适合', '无法联系',
     ];
 
-    public static $mainStages = ['初筛', '已核实', '有效联系', '洽谈中', '已合作'];
+    public static $mainStages = ['初筛', '已核实', '已联系', '有效联系', '洽谈中', '已合作'];
 
     public static $verifyResults = ['推荐跟进', '储备观察', '不建议联系'];
 
@@ -84,7 +85,7 @@ class CooperationCustomerService
         $oldIndex = array_search((string)$oldStage, self::$mainStages, true);
         $newIndex = array_search((string)$newStage, self::$mainStages, true);
         if ($oldIndex !== false && $newIndex !== false && $newIndex > $oldIndex + 1) {
-            return '合作阶段请按“初筛→已核实→有效联系→洽谈中→已合作”逐级推进';
+            return '合作阶段请按“初筛→已核实→已联系→有效联系→洽谈中→已合作”逐级推进';
         }
         return '';
     }
@@ -144,8 +145,9 @@ class CooperationCustomerService
         if ($stage !== '' && !in_array($stage, self::$stages, true)) return '合作阶段不在允许范围内';
         if ($result !== '' && !in_array($result, self::$verifyResults, true)) return '核实结果不在允许范围内';
 
+        # “已联系”是主流程“已核实”的后继阶段：进入已联系时核实资料必须已完整（与已核实及后续阶段同口径）
         $requiresVerification = in_array($stage, [
-            self::STAGE_VERIFIED, self::STAGE_EFFECTIVE_CONTACT, '洽谈中', '已合作',
+            self::STAGE_VERIFIED, self::STAGE_CONTACTED, self::STAGE_EFFECTIVE_CONTACT, '洽谈中', '已合作',
         ], true);
         if (!self::isCooperationCustomer($customer) || !$requiresVerification) return '';
 
@@ -253,6 +255,7 @@ class CooperationCustomerService
     /**
      * 首次进入“有效联系”生成独立待审核绩效事实。
      * 必须存在核实时间之后的客户跟进活动，避免仅切换阶段形成空事实。
+     * 边界：仅 stage=有效联系 触发；“已联系”只表示联系尝试，进入“已联系”不生成绩效事实和奖励候选。
      */
     public function syncFirstEffectiveContact($customerId, $operatorUserId, $oldStage = '')
     {
