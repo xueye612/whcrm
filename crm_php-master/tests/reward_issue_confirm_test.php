@@ -8,7 +8,8 @@
 
 $rewardController = file_get_contents(__DIR__ . '/../application/crm/controller/Reward.php');
 $crmRoutes = file_get_contents(__DIR__ . '/../config/route_crm.php');
-$sqlBase = dirname(dirname(__DIR__)) . '/deployment/sql';
+# r4 发布层简化：明细迁移脚本移至 deployment/sql/detail/（生产入口为 r4_precheck/r4_forward/r4_verify）
+$sqlBase = dirname(dirname(__DIR__)) . '/deployment/sql/detail';
 
 $failed = 0;
 function issueCheck($condition, $message)
