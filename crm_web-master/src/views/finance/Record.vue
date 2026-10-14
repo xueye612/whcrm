@@ -173,8 +173,18 @@
         @sort-change="handleTableSortChange">
         <el-table-column prop="record_id" label="ID" width="68" align="center" />
         <el-table-column prop="occur_date" label="收支时间" width="148" sortable="custom" />
-        <el-table-column label="关联对象" min-width="240" show-overflow-tooltip>
+        <el-table-column v-if="!embeddedMode" label="关联对象" min-width="240" show-overflow-tooltip>
           <template slot-scope="scope">{{ relationLabel(scope.row || {}) }}</template>
+        </el-table-column>
+        <el-table-column v-else label="事宜 / 备注" min-width="240">
+          <template slot-scope="scope">
+            <el-tooltip
+              :content="embeddedRemarkTooltip(scope.row || {})"
+              :disabled="!embeddedRemarkTooltip(scope.row || {})"
+              placement="top">
+              <span class="embedded-remark-text">{{ (scope.row && scope.row.remark) || '—' }}</span>
+            </el-tooltip>
+          </template>
         </el-table-column>
         <el-table-column label="收支类型" width="96" align="center">
           <template slot-scope="scope">
@@ -204,7 +214,7 @@
         <el-table-column :sort-by="['create_time']" label="创建时间" width="168" sortable="custom">
           <template slot-scope="scope">{{ scope.row.create_time || '-' }}</template>
         </el-table-column>
-        <el-table-column label="备注" min-width="220" show-overflow-tooltip>
+        <el-table-column v-if="!embeddedMode" label="备注" min-width="220" show-overflow-tooltip>
           <template slot-scope="scope">{{ scope.row.remark || '-' }}</template>
         </el-table-column>
         <el-table-column label="操作" width="170" fixed="right" align="center">
@@ -409,6 +419,11 @@ export default {
     customerDetail: {
       type: Object,
       default: () => ({})
+    },
+    displayMode: {
+      type: String,
+      default: 'default',
+      validator: value => ['default', 'embedded'].includes(value)
     }
   },
   data() {
@@ -509,6 +524,9 @@ export default {
     recordAuth() {
       const allAuth = this.$store.getters.allAuth || {}
       return (allAuth.finance && allAuth.finance.record) || {}
+    },
+    embeddedMode() {
+      return this.displayMode === 'embedded'
     },
     contextCustomerId() {
       const detail = this.customerDetail || {}
@@ -869,6 +887,30 @@ export default {
         return row.business_name ? `商机：${row.business_name}` : `商机#${row.business_id || ''}`
       }
       return '无关联'
+    },
+    // 展示模式下备注列的完整提示：长文本省略后悬停查看全文；
+    // 关联对象与当前详情上下文不一致时（如客户详情中的混合合同关联）附带次级提示
+    embeddedRemarkTooltip(row) {
+      if (!row) return ''
+      const remark = row.remark || ''
+      if (!this.relationMatchesContext(row)) {
+        const relation = this.relationLabel(row)
+        return remark ? `${remark}（${relation}）` : relation
+      }
+      return remark
+    },
+    relationMatchesContext(row) {
+      const type = row.rel_type || 'none'
+      if (this.contractId) {
+        return type === 'contract' && String(row.contract_id) === String(this.contractId)
+      }
+      if (this.businessId) {
+        return type === 'business' && String(row.business_id) === String(this.businessId)
+      }
+      if (this.customerId) {
+        return type === 'customer' && String(row.customer_id) === String(this.customerId)
+      }
+      return type === 'none'
     },
     loadTypes() {
       Promise.all([
@@ -1581,6 +1623,15 @@ export default {
       line-height: 22px;
     }
   }
+}
+
+/* 详情展示模式：备注单行省略，悬停查看全文（纯文本渲染） */
+.embedded-remark-text {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* 金额字体增强 */

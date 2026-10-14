@@ -11,6 +11,14 @@ class DingTalkLogic
 {
     protected $configName = 'dingtalk_task_notify';
 
+    /** @var callable|null 可注入的传输层（测试用）：function($url, $body): [httpCode, responseBody]|false */
+    protected $transport;
+
+    public function setTransport(callable $transport)
+    {
+        $this->transport = $transport;
+    }
+
     public function getTaskNotifyConfig()
     {
         $config = db('crm_config')->where(['name' => $this->configName])->find();
@@ -52,6 +60,13 @@ class DingTalkLogic
         $link = $this->buildTaskLink($taskId, $task['work_id'] ?? 0);
         $title = isset($extra['title']) ? $extra['title'] : ('任务通知 - ' . $event);
 
+        // 定向提醒：从真实绑定字段解析钉钉身份（dingtalk_userid 绑定或 admin_user.mobile），
+        // 不能用 CRM 用户 ID 代替；未绑定时发普通消息并记录原因。
+        $targetUserIds = !empty($extra['target_user_ids']) && is_array($extra['target_user_ids'])
+            ? array_values(array_unique(array_filter(array_map('intval', $extra['target_user_ids']))))
+            : [];
+        $at = $this->resolveAtTargets($targetUserIds);
+
         $lines = [];
         $lines[] = '**' . $summary . '**';
         $lines[] = '';
@@ -61,25 +76,78 @@ class DingTalkLogic
         }
         $lines[] = '**负责人**：' . (!empty($task['main_user_name']) ? $task['main_user_name'] : '-');
         $lines[] = '**状态**：' . ($statusText ?: '-');
+        if (!empty($extra['stop_time_text'])) {
+            $lines[] = '**截止时间**：' . (string)$extra['stop_time_text'];
+        }
+        if (!empty($extra['overdue_text'])) {
+            $lines[] = '**已超期**：' . (string)$extra['overdue_text'];
+        }
         $lines[] = '**操作人**：' . ($operatorName ?: '-');
         if ($link) {
             $lines[] = '**链接**：' . '[打开任务](' . $link . ')';
         } else {
             $lines[] = '**链接**：-';
         }
+        $text = implode("\n", $lines);
+        if (!empty($at['mention_tokens'])) {
+            // 钉钉 markdown @手机号需在正文中出现 @<手机号> 才高亮
+            $text .= "\n\n" . implode(' ', $at['mention_tokens']);
+        }
 
         $payload = [
             'msgtype' => 'markdown',
             'markdown' => [
                 'title' => $title,
-                'text' => implode("\n", $lines)
+                'text' => $text
             ],
             'at' => [
-                'isAtAll' => false
+                'isAtAll' => false,
+                'atMobiles' => $at['at_mobiles'],
+                'atUserIds' => $at['at_user_ids']
             ]
         ];
 
         return $this->postWebhook($webhookUrl, $payload, $config);
+    }
+
+    /**
+     * 解析钉钉 @ 目标：优先 admin_user_threeparty 的 dingtalk_userid 绑定（atUserIds），
+     * 其次 admin_user.mobile（atMobiles，需与钉钉注册手机号一致）；
+     * 均无绑定时返回空并记录原因，消息正常发送但不 @。
+     */
+    protected function resolveAtTargets(array $targetUserIds)
+    {
+        $result = [
+            'at_mobiles' => [],
+            'at_user_ids' => [],
+            'mention_tokens' => []
+        ];
+        if (empty($targetUserIds)) {
+            return $result;
+        }
+        try {
+            $dingIds = Db::name('admin_user_threeparty')
+                ->where('user_id', 'in', $targetUserIds)
+                ->where('key', 'dingtalk_userid')
+                ->column('value', 'user_id');
+        } catch (\Exception $e) {
+            $dingIds = [];
+        }
+        foreach ($targetUserIds as $uid) {
+            $dingId = isset($dingIds[$uid]) ? trim((string)$dingIds[$uid]) : '';
+            if ($dingId !== '') {
+                $result['at_user_ids'][] = $dingId;
+                continue;
+            }
+            $mobile = trim((string)(Db::name('admin_user')->where('id', $uid)->value('mobile') ?: ''));
+            if ($mobile !== '' && preg_match('/^\d{7,15}$/', $mobile)) {
+                $result['at_mobiles'][] = $mobile;
+                $result['mention_tokens'][] = '@' . $mobile;
+            } else {
+                Log::record('DingTalk notify: user ' . $uid . ' 未绑定钉钉身份（无 dingtalk_userid，mobile 为空或非法），仅发送普通消息', 'notice');
+            }
+        }
+        return $result;
     }
 
     public function sendLedgerNotify($event, array $ledger, $operatorUserId = 0, array $extra = [])
@@ -121,7 +189,8 @@ class DingTalkLogic
                 'text' => implode("\n", $lines)
             ],
             'at' => [
-                'isAtAll' => $event === 'ledger_created',
+                // 台账创建通知已移除，后续台账通知不 @所有人
+                'isAtAll' => false
             ]
         ];
 
@@ -155,21 +224,51 @@ class DingTalkLogic
     {
         $url = $this->buildWebhookUrl($webhookUrl, $config);
         $body = json_encode($payload, JSON_UNESCAPED_UNICODE);
-        $ch = curl_init();
-        curl_setopt($ch, CURLOPT_URL, $url);
-        curl_setopt($ch, CURLOPT_POST, true);
-        curl_setopt($ch, CURLOPT_HTTPHEADER, ['Content-Type: application/json;charset=utf-8']);
-        curl_setopt($ch, CURLOPT_POSTFIELDS, $body);
-        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-        curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 2);
-        curl_setopt($ch, CURLOPT_TIMEOUT, 3);
-        $response = curl_exec($ch);
-        if ($response === false) {
-            Log::write('DingTalk notify failed: ' . curl_error($ch));
+        if ($this->transport) {
+            $result = call_user_func($this->transport, $url, $body);
+            if (!is_array($result) || count($result) !== 2) {
+                return false;
+            }
+            list($httpCode, $response) = $result;
+            $httpCode = (int)$httpCode;
+            $response = (string)$response;
+        } else {
+            $ch = curl_init();
+            curl_setopt($ch, CURLOPT_URL, $url);
+            curl_setopt($ch, CURLOPT_POST, true);
+            curl_setopt($ch, CURLOPT_HTTPHEADER, ['Content-Type: application/json;charset=utf-8']);
+            curl_setopt($ch, CURLOPT_POSTFIELDS, $body);
+            curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+            curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 2);
+            curl_setopt($ch, CURLOPT_TIMEOUT, 3);
+            $response = curl_exec($ch);
+            if ($response === false) {
+                Log::write('DingTalk notify failed: ' . curl_error($ch));
+                curl_close($ch);
+                return false;
+            }
+            $httpCode = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
             curl_close($ch);
+        }
+        // 严格成功判定：HTTP 2xx + 非空应答 + 合法 JSON + errcode===0；
+        // 网关错误(5xx/4xx)、空应答、HTML 错误页、非法 JSON、业务错误码均进入失败路径供队列重试
+        if ($httpCode < 200 || $httpCode >= 300) {
+            Log::write('DingTalk notify http error: code=' . $httpCode . ' body=' . mb_substr((string)$response, 0, 200, 'UTF-8'));
             return false;
         }
-        curl_close($ch);
+        if (trim((string)$response) === '') {
+            Log::write('DingTalk notify empty response');
+            return false;
+        }
+        $data = json_decode((string)$response, true);
+        if (!is_array($data) || !array_key_exists('errcode', $data)) {
+            Log::write('DingTalk notify invalid response: ' . mb_substr((string)$response, 0, 200, 'UTF-8'));
+            return false;
+        }
+        if ((int)$data['errcode'] !== 0) {
+            Log::write('DingTalk notify rejected: ' . $response);
+            return false;
+        }
         return true;
     }
 

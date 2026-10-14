@@ -996,7 +996,7 @@ class Task extends ApiCommon
                 }
             }
             \think\Db::commit();
-            (new DingTalkLogic())->sendTaskNotify('task_created', $res, $userInfo['id']);
+            // 创建通知已改为延迟 60 秒事件（在 Task::createTask 内统一登记），此处不再立即发送
             return resultArray(['data' => $res]);
         } catch (\Exception $e) {
             \think\Db::rollback();

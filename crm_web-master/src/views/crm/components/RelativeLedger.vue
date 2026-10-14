@@ -23,10 +23,10 @@
       stripe
       style="width: 100%;border: 1px solid #E6E6E6;"
       @row-click="handleRowClick">
-      <el-table-column prop="title" label="反馈问题" min-width="200" show-overflow-tooltip />
-      <el-table-column label="问题描述" min-width="280" show-overflow-tooltip>
+      <el-table-column prop="title" label="反馈问题" min-width="236" show-overflow-tooltip />
+      <el-table-column label="问题描述" min-width="318" show-overflow-tooltip>
         <template slot-scope="scope">
-          {{ scope.row.description ? stripHtml(scope.row.description).slice(0, 80) : '—' }}
+          {{ scope.row.description ? stripHtml(scope.row.description) : '—' }}
         </template>
       </el-table-column>
       <el-table-column prop="category" label="问题分类" width="120" />
@@ -40,10 +40,24 @@
           </el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="任务转换" width="130" align="center">
+      <el-table-column label="任务" width="56" align="center">
         <template slot-scope="scope">
-          <el-tag v-if="scope.row.task_id" type="success" size="mini">已转任务 #{{ scope.row.task_id }}</el-tag>
-          <el-tag v-else type="info" size="mini">未转任务</el-tag>
+          <el-tooltip
+            :content="scope.row.task_id ? `已转任务 #${scope.row.task_id}（点击打开）` : '未转任务'"
+            placement="top">
+            <i
+              v-if="scope.row.task_id"
+              :aria-label="`已转任务 ${scope.row.task_id}，按回车打开任务`"
+              class="el-icon-s-check ledger-task-icon is-converted"
+              role="button"
+              tabindex="0"
+              @click.stop="openTaskById(scope.row.task_id)"
+              @keydown.enter.stop="openTaskById(scope.row.task_id)" />
+            <i
+              v-else
+              class="el-icon-remove-outline ledger-task-icon is-pending"
+              aria-label="未转任务" />
+          </el-tooltip>
         </template>
       </el-table-column>
       <el-table-column prop="handler_user_name" label="处理人" width="120" />
@@ -659,6 +673,11 @@ export default {
       const url = `/#/project/workbench?task_id=${this.ledgerDetail.task_id}`
       window.open(url, '_blank')
     },
+    openTaskById(taskId) {
+      if (!taskId) return
+      const url = `/#/project/workbench?task_id=${taskId}`
+      window.open(url, '_blank')
+    },
     copyCurrentLedgerLink() {
       if (!this.ledgerDetail || !this.ledgerDetail.ledger_id) return
       copyLedgerShareLink(this.ledgerDetail.ledger_id)
@@ -1076,6 +1095,25 @@ export default {
   color: #8e44ad;
   background-color: #f4ecf7;
   border-color: #e8daef;
+}
+
+.ledger-task-icon {
+  font-size: 18px;
+  vertical-align: middle;
+
+  &.is-converted {
+    color: #67C23A;
+    cursor: pointer;
+
+    &:hover {
+      opacity: 0.8;
+    }
+  }
+
+  &.is-pending {
+    color: #C0C4CC;
+    cursor: default;
+  }
 }
 
 .ledger-form-dialog ::v-deep .el-dialog__body {

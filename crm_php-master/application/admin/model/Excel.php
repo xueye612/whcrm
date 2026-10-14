@@ -2029,6 +2029,8 @@ class Excel extends Common
                 'create_time' => time(),
                 'update_time' => time(),
                 'work_id' => $param['work_id'],
+                // 批量导入跳过钉钉创建通知，避免一次导入产生大量群通知
+                '_skip_create_notify' => 1,
             ];
             // 开始导入数据
             foreach ($dataList as $val) {

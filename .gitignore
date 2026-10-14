@@ -38,3 +38,5 @@ desktop.ini
 .idea/
 .vscode/
 *.swp
+# 任务通知调度密钥（本地，不入库）
+crm_php-master/config/task_notify_key.local.php

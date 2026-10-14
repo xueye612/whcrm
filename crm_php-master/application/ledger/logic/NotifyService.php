@@ -15,7 +15,8 @@ class NotifyService
     const EVENT_ASSIGNED = 'ledger_assigned';
     const EVENT_STATUS_CHANGED = 'ledger_status_changed';
     const EVENT_PROGRESS_ADDED = 'ledger_progress_added';
-    const EVENT_CREATED = 'ledger_created';
+    // 台账创建通知已移除：单纯新建台账不发通知（含新建附带的分配通知），
+    // 后续台账通知（分配/状态/进度）沿用现有规则。
 
     public function notify($event, $ledgerId, $operatorUserId = 0, array $extra = [])
     {
@@ -81,9 +82,8 @@ class NotifyService
                     $content = mb_substr($content, 0, 60, 'UTF-8') . '...';
                 }
                 return $content !== '' ? ('新增进度：' . $content) : '台账新增进度';
-            case self::EVENT_CREATED:
             default:
-                return '新建台账';
+                return '台账通知';
         }
     }
 
@@ -92,16 +92,6 @@ class NotifyService
         $handlerId = (int)($ledger['handler_user_id'] ?? 0);
         $registerId = (int)($ledger['register_user_id'] ?? 0);
         $ids = [];
-
-        if ($event === self::EVENT_CREATED) {
-            if ($handlerId > 0) {
-                $ids[] = $handlerId;
-            }
-            if ($registerId > 0) {
-                $ids[] = $registerId;
-            }
-            return array_values(array_unique(array_filter(array_map('intval', $ids))));
-        }
 
         if ($event === self::EVENT_ASSIGNED) {
             if ($handlerId > 0) {
@@ -131,8 +121,7 @@ class NotifyService
         return in_array($event, [
             self::EVENT_ASSIGNED,
             self::EVENT_STATUS_CHANGED,
-            self::EVENT_PROGRESS_ADDED,
-            self::EVENT_CREATED
+            self::EVENT_PROGRESS_ADDED
         ], true);
     }
 
@@ -141,8 +130,7 @@ class NotifyService
         $typeMap = [
             self::EVENT_ASSIGNED => Message::LEDGER_ASSIGNED,
             self::EVENT_STATUS_CHANGED => Message::LEDGER_STATUS,
-            self::EVENT_PROGRESS_ADDED => Message::LEDGER_PROGRESS,
-            self::EVENT_CREATED => Message::LEDGER_ASSIGNED
+            self::EVENT_PROGRESS_ADDED => Message::LEDGER_PROGRESS
         ];
         if (!isset($typeMap[$event])) {
             return;

@@ -7,7 +7,8 @@
       :contract-id="panelContractId"
       :disable-default-date-range="true"
       :hide-customer-filter="true"
-      :customer-detail="detail" />
+      :customer-detail="detail"
+      :display-mode="crmType === 'business' ? 'default' : 'embedded'" />
     <div v-else class="empty-state">
       <p v-if="!canFinanceRecord">暂无权限查看收支流水</p>
       <p v-else>缺少关联对象ID，无法展示收支</p>

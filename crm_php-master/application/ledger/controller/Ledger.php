@@ -6,7 +6,6 @@ namespace app\ledger\controller;
 
 use app\admin\controller\ApiCommon;
 use app\work\traits\WorkAuthTrait;
-use app\admin\logic\DingTalkLogic;
 use app\ledger\logic\LedgerLogic;
 use app\ledger\logic\NotifyService;
 use app\work\logic\WorkflowService;
@@ -181,12 +180,8 @@ class Ledger extends ApiCommon
                 $model->addProgressRecord($ledgerId, $param['customer_id'], '已生成项目任务', '', $param['status'], $userInfo['id']);
                 $this->addLedgerActivity($ledgerId, $param['customer_id'], '已生成项目任务', $userInfo['id'], 1);
             }
-            $notifyService = new NotifyService();
-            $notifyService->notify(NotifyService::EVENT_CREATED, $ledgerId, $userInfo['id']);
-            $handlerId = (int)($param['handler_user_id'] ?? 0);
-            if ($handlerId > 0 && $handlerId !== (int)$userInfo['id']) {
-                $notifyService->notify(NotifyService::EVENT_ASSIGNED, $ledgerId, $userInfo['id']);
-            }
+            // 单纯新建台账不发创建通知，也不通过新建附带的分配通知变相发群通知；
+            // 后续（更新时的）台账通知沿用现有规则。
             if ($taskError) {
                 return resultArray(['error' => '台账已创建，但自动建任务失败：' . $taskError]);
             }
@@ -772,16 +767,9 @@ class Ledger extends ApiCommon
             throw $e;
         }
 
-        // 通知必须在事务成功后发送；通知失败不影响已提交业务
+        // 通知必须在事务成功后处理；任务创建的钉钉通知已改为延迟事件，
+        // 在 Task::createTask 内与任务同事务登记（回滚即不登记），此处不再立即发送。
         if ($notifyContext) {
-            try {
-                (new DingTalkLogic())->sendTaskNotify('任务创建', $notifyContext['newTaskId'], $userInfo['id'], [
-                    'summary' => '台账生成任务',
-                    'customer_name' => $notifyContext['customerName']
-                ]);
-            } catch (\Exception $e) {
-                // 通知失败仅记录，不回滚已提交事务
-            }
             return (int)$notifyContext['newTaskId'];
         }
         return 0;
@@ -856,7 +844,21 @@ class Ledger extends ApiCommon
 
         $now = time();
         $updateData['update_time'] = $now;
+        // 负责人同步变更：同一 UPDATE 内原子递增 owner_version（分配通知版本来源）
+        if (isset($updateData['main_user_id']) && \app\work\logic\TaskNotifyQueue::ownerVersionColumnExists()) {
+            $updateData['owner_version'] = ['inc', 1];
+        }
         db('task')->where(['task_id' => $taskId])->update($updateData);
+
+        // 负责人实际变化时，与任务变更入口执行相同的通知登记规则：
+        // 等待期（创建通知未发出）合并；创建通知已发出则按新版本登记分配通知。
+        // 台账自身的通知面向台账处理人，与该任务队列的定向分配通知不重复。
+        if (isset($updateData['main_user_id'])) {
+            $notifyQueue = new \app\work\logic\TaskNotifyQueue();
+            if (!$notifyQueue->shouldMergeOwnerChange($taskId)) {
+                $notifyQueue->registerAssignEvent($taskId, (int)$updateData['main_user_id'], (int)($userInfo['id'] ?? 0));
+            }
+        }
 
         $content = '同步任务：';
         $parts = [];

@@ -13,4 +13,7 @@ return [
     app\common\command\ImportFollowRecord::class,
     app\common\command\PoolCommand::class,
     app\common\command\Team::class,
+    app\common\command\TaskNotifyProcessCommand::class,
+    app\common\command\TaskNotifyScanCommand::class,
+    app\common\command\TaskNotifyBaselineCommand::class,
 ];

@@ -188,6 +188,11 @@ return [
 	'work/taskcomment/save' => ['work/taskcomment/save', ['method' => 'POST']],	
 	'work/taskcomment/delete' => ['work/taskcomment/delete', ['method' => 'POST']],		
 
+	// 任务钉钉通知调度入口（宝塔「访问 URL」调度，专用密钥鉴权，GET）
+	'work/task_notify/process' => ['work/task_notify/process', ['method' => 'GET']],
+	'work/task_notify/scan' => ['work/task_notify/scan', ['method' => 'GET']],
+	'work/task_notify/baseline' => ['work/task_notify/baseline', ['method' => 'GET']],
+
 	// MISS路由
 	'__miss__'  => 'admin/base/miss',
 ];

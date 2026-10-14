@@ -170,7 +170,7 @@ class Record extends ApiCommon
             return resultArray(['error' => '数据不存在']);
         }
         $userId = (int)($this->userInfo['id'] ?? 0);
-        if (!$model->isRecordAccessible($recordId, $userId)) {
+        if (!$model->isRecordEditable($recordId, $userId)) {
             return resultArray(['error' => '无权限']);
         }
         if (!empty($param['plan_id'])) {
@@ -183,6 +183,14 @@ class Record extends ApiCommon
         $relationError = $this->validateRelationParams($param, $old);
         if ($relationError) {
             return resultArray(['error' => $relationError]);
+        }
+        // 修改关联时校验目标对象权限：原记录已通过 isRecordEditable 校验，
+        // 此处防止把记录改挂到当前用户不可见的客户/合同/商机上（伪造关联越权）
+        $relationChanged = ((int)($param['contract_id'] ?? 0) !== (int)($old['contract_id'] ?? 0))
+            || ((int)($param['business_id'] ?? 0) !== (int)($old['business_id'] ?? 0))
+            || ((int)($param['customer_id'] ?? 0) !== (int)($old['customer_id'] ?? 0));
+        if ($relationChanged && !$model->isRelationTargetEditable($param, $userId)) {
+            return resultArray(['error' => '无权限关联所选对象']);
         }
         
         // 支付方式ID处理

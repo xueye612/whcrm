@@ -11,7 +11,6 @@ use app\admin\controller\ApiCommon;
 use think\Db;
 use app\admin\model\Common;
 use app\admin\model\Message;
-use app\admin\logic\DingTalkLogic;
 use app\admin\model\User as UserModel;
 use app\admin\model\Structure as StructureModel;
 use app\admin\model\Comment as CommentModel;
@@ -415,6 +414,9 @@ class Task extends Common
         // 部分业务需要在自身事务提交后再发送通知，避免通知先于扩展数据落库。
         $skipAllocationNotice = !empty($param['_skip_allocation_notice']);
         unset($param['_skip_allocation_notice']);
+        // 批量导入等场景跳过钉钉创建通知，避免批量刷屏
+        $skipCreateNotify = !empty($param['_skip_create_notify']);
+        unset($param['_skip_create_notify']);
 
         # 子任务
         $subtask = !empty($param['subtask']) ? $param['subtask'] : [];
@@ -524,6 +526,11 @@ class Task extends Common
                 }
             }
             RecordActionLog($param['create_user_id'],'work_task','save',$param['name'],'','','新增任务'.$param['name']);
+            // 统一入口：登记延迟 60 秒的钉钉创建通知事件（直接建/项目任务/台账转与自动建均覆盖）。
+            // 与任务写入同一事务：事务回滚时事件一并回滚；表不存在时仅记录日志不影响业务。
+            if (!$skipCreateNotify && empty($param['pid'])) {
+                (new \app\work\logic\TaskNotifyQueue())->registerCreateEvent($task_id, (int)$param['create_user_id']);
+            }
             return $task_id;
         } else {
             $this->error = '添加失败';
@@ -687,6 +694,13 @@ class Task extends Common
                 //设置负责人
                 $userdet = $userModel->getDataById($param['main_user_id']);
                 $data['after'] = '设定' . $userdet['realname'] . '为主要负责人！';
+                $count_name=$userdet['realname'];
+                $name='负责人';
+                if ((int)$taskInfo['main_user_id'] === (int)$param['main_user_id']) {
+                    // 负责人未变化（重复提交/同负责人）：不视为变更，
+                    // 不发分配消息、不递增 owner_version、不登记分配通知
+                    break;
+                }
                 (new Message())->send(
                     Message::TASK_ALLOCATION,
                     [
@@ -695,8 +709,6 @@ class Task extends Common
                     ],
                    $param['main_user_id']
                 );
-                $count_name=$userdet['realname'];
-                $name='负责人';
                 $notifyEvent = '负责人变更';
                 break;
         }
@@ -707,6 +719,11 @@ class Task extends Common
         $data['user_id'] = $param['create_user_id'];
         unset($param['type']);
         unset($param['create_user_id']);
+        // 负责人变更：在同一 UPDATE 语句内原子递增 owner_version（分配通知按
+        // 任务+变更版本去重的版本来源）；未部署该列时跳过（队列退化为秒级版本）
+        if ($notifyEvent && \app\work\logic\TaskNotifyQueue::ownerVersionColumnExists()) {
+            $param['owner_version'] = ['inc', 1];
+        }
         $flag = $this->where(['task_id' => $param['task_id']])->update($param);
         if ($flag || count($rdata)) {
             if ($param['owner_user_id']) {
@@ -750,9 +767,12 @@ class Task extends Common
                 ]);
             }
             if ($notifyEvent) {
-                (new DingTalkLogic())->sendTaskNotify($notifyEvent, $param['task_id'], $createUserId, [
-                    'summary' => '任务负责人变更'
-                ]);
+                // 等待期/发送中的负责人变更合并进创建通知（发送后由队列协调补登记）；
+                // 创建通知已发出（或确定不再发出）后才登记分配通知，走统一队列具备失败重试
+                $notifyQueue = new \app\work\logic\TaskNotifyQueue();
+                if (!$notifyQueue->shouldMergeOwnerChange($param['task_id'])) {
+                    $notifyQueue->registerAssignEvent($param['task_id'], (int)$param['main_user_id'], (int)$createUserId);
+                }
             }
             return (int)$param['task_id'];
         } else {

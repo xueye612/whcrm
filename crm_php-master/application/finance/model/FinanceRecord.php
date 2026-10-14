@@ -21,7 +21,8 @@ class FinanceRecord extends Common
     {
         if (!isset(self::$tableFieldsCache[$this->name])) {
             try {
-                $fields = Db::name($this->name)->getTableInfo('fields');
+                // 注意 getTableInfo($tableName, $fetch) 签名：表名留空取当前表，第二参才是 'fields'
+                $fields = Db::name($this->name)->getTableInfo('', 'fields');
             } catch (\Throwable $e) {
                 \think\Log::error('FinanceRecord getTableFields error: ' . $e->getMessage());
                 $fields = [];
@@ -347,6 +348,117 @@ class FinanceRecord extends Common
     }
 
     /**
+     * 编辑数据范围：独立于可见判断（isRecordAccessible）的编辑授权。
+     * 口径：对象负责人，或该对象团队成员且 crm_team.auth=2（读写）；
+     * 存在 finance_auth 列时还要求 finance_auth=1（获得该对象财务数据权限）。
+     * 仅查看（auth=1）或未获财务权限（finance_auth=0）的成员不可编辑；
+     * 按记录主关联（合同>商机>客户）判定，客户权限不绕过合同路径（无跨路径继承）。
+     * 读/删除沿用 isRecordAccessible，删除口径未放开。
+     */
+    public function isRecordEditable($recordId, $userId)
+    {
+        $recordId = (int)$recordId;
+        $userId = (int)$userId;
+        if ($recordId <= 0 || $userId <= 0) {
+            return false;
+        }
+        if ($this->isAdminUser($userId)) {
+            return true;
+        }
+
+        $record = db('finance_record')->where('record_id', $recordId)->find();
+        if (!$record) {
+            return false;
+        }
+
+        return $this->isRecordEditableByPrimaryPath($record, $userId);
+    }
+
+    protected function isRecordEditableByPrimaryPath(array $record, $userId)
+    {
+        $financeAuthEnabled = $this->teamHasFinanceAuth();
+        $contractId = (int)($record['contract_id'] ?? 0);
+        $businessId = (int)($record['business_id'] ?? 0);
+        $customerId = (int)($record['customer_id'] ?? 0);
+        if ($contractId > 0) {
+            return $this->isContractFinanceEditable($contractId, $userId, $financeAuthEnabled);
+        }
+        if ($businessId > 0) {
+            return $this->isBusinessFinanceEditable($businessId, $userId, $financeAuthEnabled);
+        }
+        if ($customerId > 0) {
+            return $this->isCustomerFinanceEditable($customerId, $userId, $financeAuthEnabled);
+        }
+        // 无任何关联（公司类型）：非管理员不可编辑（与列表可见口径一致）
+        return false;
+    }
+
+    /**
+     * 修改关联时校验目标对象（客户/合同/商机）的编辑授权，防止伪造关联越权。
+     */
+    public function isRelationTargetEditable(array $map, $userId)
+    {
+        if ($this->isAdminUser((int)$userId)) {
+            return true;
+        }
+        $financeAuthEnabled = $this->teamHasFinanceAuth();
+        $contractId = (int)($map['contract_id'] ?? 0);
+        $businessId = (int)($map['business_id'] ?? 0);
+        $customerId = (int)($map['customer_id'] ?? 0);
+        if ($contractId > 0) {
+            return $this->isContractFinanceEditable($contractId, $userId, $financeAuthEnabled);
+        }
+        if ($businessId > 0) {
+            return $this->isBusinessFinanceEditable($businessId, $userId, $financeAuthEnabled);
+        }
+        if ($customerId > 0) {
+            return $this->isCustomerFinanceEditable($customerId, $userId, $financeAuthEnabled);
+        }
+        return true;
+    }
+
+    protected function isTeamFinanceEditable($userId, $teamType, $targetId, $financeAuthEnabled)
+    {
+        $query = Db::name('crm_team')
+            ->where('team_user_id', $userId)
+            ->where('types', $teamType)
+            ->where('target_id', $targetId);
+        if ($financeAuthEnabled) {
+            $query->where('finance_auth', 1);
+        }
+        $row = $query->field('team_id,auth')->find();
+        // crm_team.auth：1 只读，2 读写；仅读写成员可编辑
+        return !empty($row) && (int)$row['auth'] === 2;
+    }
+
+    protected function isContractFinanceEditable(int $contractId, int $userId, bool $financeAuthEnabled)
+    {
+        $contract = Db::name('crm_contract')->where('contract_id', $contractId)->field('owner_user_id')->find();
+        if ($contract && (int)$contract['owner_user_id'] === $userId) {
+            return true;
+        }
+        return $this->isTeamFinanceEditable($userId, 4, $contractId, $financeAuthEnabled);
+    }
+
+    protected function isBusinessFinanceEditable(int $businessId, int $userId, bool $financeAuthEnabled)
+    {
+        $business = Db::name('crm_business')->where('business_id', $businessId)->field('owner_user_id')->find();
+        if ($business && (int)$business['owner_user_id'] === $userId) {
+            return true;
+        }
+        return $this->isTeamFinanceEditable($userId, 3, $businessId, $financeAuthEnabled);
+    }
+
+    protected function isCustomerFinanceEditable(int $customerId, int $userId, bool $financeAuthEnabled)
+    {
+        $customer = Db::name('crm_customer')->where('customer_id', $customerId)->field('owner_user_id')->find();
+        if ($customer && (int)$customer['owner_user_id'] === $userId) {
+            return true;
+        }
+        return $this->isTeamFinanceEditable($userId, 1, $customerId, $financeAuthEnabled);
+    }
+
+    /**
      * 标准化请求携带的 map 参数，保证 direction 始终合法
      */
     protected function normalizeRequestMap($map, array $request)
@@ -452,8 +564,9 @@ class FinanceRecord extends Common
     protected function teamHasFinanceAuth()
     {
         try {
-            $fields = Db::name('crm_team')->getTableInfo('fields');
-            return in_array('finance_auth', $fields, true);
+            // getTableInfo($tableName, $fetch)：表名留空取当前表，第二参 'fields' 取字段列表
+            $fields = Db::name('crm_team')->getTableInfo('', 'fields');
+            return in_array('finance_auth', (array)$fields, true);
         } catch (\Throwable $e) {
             return false;
         }
