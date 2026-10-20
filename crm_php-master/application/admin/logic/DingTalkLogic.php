@@ -79,6 +79,10 @@ class DingTalkLogic
         if (!empty($extra['stop_time_text'])) {
             $lines[] = '**截止时间**：' . (string)$extra['stop_time_text'];
         }
+        if (!empty($extra['due_in_text'])) {
+            // 到期前提醒专用：距截止时长（非负，发送前已做窗口校验）
+            $lines[] = '**距截止**：' . (string)$extra['due_in_text'];
+        }
         if (!empty($extra['overdue_text'])) {
             $lines[] = '**已超期**：' . (string)$extra['overdue_text'];
         }

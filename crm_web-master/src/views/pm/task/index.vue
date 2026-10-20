@@ -117,7 +117,7 @@
         class="kanban-columns">
         <div
           v-for="(item, index) in taskList"
-          :key="index"
+          :key="item.id || item.is_top || ('group-' + index)"
           class="board-column">
           <div class="board-column-wrapper">
             <div class="board-column-header">
@@ -132,18 +132,21 @@
                 :stroke-width="3"
                 :show-text="false"/>
             </div>
+            <div v-if="columnIsEmpty(item)" class="col-empty-hint">暂无任务</div>
             <draggable
               :list="item.list"
               :options="{ group: 'mission', forceFallback: false, dragClass: 'sortable-drag' }"
-              :id="index"
+              :id="'task-group-' + index"
+              :data-section="index"
               class="board-column-content"
+              @start="moveStartTask"
               @end="moveEndTask">
-              <div v-if="columnIsEmpty(item)" class="col-empty-hint">暂无任务</div>
               <div
                 v-for="(element, i) in item.list"
                 v-show="showCompleted || !element.checked"
                 ref="taskRow"
-                :key="i"
+                :key="element.task_id"
+                :data-task-id="element.task_id"
                 :class="element.checked ? 'board-item board-item-active' : 'board-item'"
                 :style="{'border-color': getPriorityColor(element.priority).color }"
                 @click="showDetailView(element, index, i)">
@@ -342,7 +345,11 @@ export default {
       task_iD: '',
       detailIndex: -1,
       detailSection: -1,
-      taskDetailShow: false
+      taskDetailShow: false,
+      dragState: {
+        taskId: 0,
+        fromSection: -1
+      }
     }
   },
 
@@ -417,11 +424,11 @@ export default {
   },
 
   mounted() {
-    // 为了防止火狐浏览器拖拽的时候以新标签打开，此代码真实有效
-    document.body.ondrop = function(event) {
-      event.preventDefault()
-      event.stopPropagation()
-    }
+  },
+
+  beforeDestroy() {
+    this.dragState.taskId = 0
+    this.dragState.fromSection = -1
   },
 
   methods: {
@@ -593,11 +600,29 @@ export default {
     /**
      * 移动任务
      */
+    moveStartTask(evt) {
+      const fromSection = Number(evt && evt.from && evt.from.dataset ? evt.from.dataset.section : NaN)
+      const taskId = Number(evt && evt.item && evt.item.dataset ? evt.item.dataset.taskId : 0)
+      this.dragState = {
+        taskId: taskId > 0 ? taskId : 0,
+        fromSection: Number.isInteger(fromSection) ? fromSection : -1
+      }
+    },
     moveEndTask(evt) {
       document.dispatchEvent(new MouseEvent('mouseup'))
       if (evt) {
-        const fromTop = evt.from.id
-        const toTop = evt.to.id
+        const fromTopEvent = Number(evt.from && evt.from.dataset ? evt.from.dataset.section : NaN)
+        const toTop = Number(evt.to && evt.to.dataset ? evt.to.dataset.section : NaN)
+        const draggedTaskId = this.dragState.taskId || Number(evt.item && evt.item.dataset ? evt.item.dataset.taskId : 0)
+        const fromTop = this.dragState.fromSection >= 0 ? this.dragState.fromSection : fromTopEvent
+        this.dragState = { taskId: 0, fromSection: -1 }
+        // 读取 this.taskList[fromTop]，确保使用拖拽后真实数组。
+
+        // 只接受带有真实分组和任务 ID 的拖动事件，避免 DOM 复用/索引错位后更新错误任务。
+        if (!Number.isInteger(fromTop) || !Number.isInteger(toTop) || !this.taskList[fromTop] || !this.taskList[toTop] || draggedTaskId <= 0) {
+          this.getList()
+          return
+        }
 
         // 如果没有进行移动 不做处理
         if (fromTop == toTop && evt.oldIndex == evt.newIndex) {
@@ -611,6 +636,11 @@ export default {
         const toTask = this.taskList[toTop]
         const tolist = toTask.list
         this.updateTaskListCheckNum(toTask)
+
+        if (!fromlist.some(item => Number(item.task_id) === draggedTaskId) && !tolist.some(item => Number(item.task_id) === draggedTaskId)) {
+          this.getList()
+          return
+        }
 
         let params = {}
         if (fromTop == toTop) {
@@ -634,7 +664,7 @@ export default {
         }
         workTaskUpdateTopAPI(params)
           .then(res => {})
-          .catch(() => {})
+          .catch(() => { this.getList() })
       }
     },
 
@@ -743,8 +773,10 @@ export default {
         } else if (data.type == 'delete') {
           this.taskList[data.section].list.splice(data.index, 1)
         } else if (data.type == 'change-stop-time') {
-          // 86399 一天总秒数减1
-          const stop_time = new Date(data.value).getTime() / 1000 + 86399
+          // 后端默认截止为当日 17:00：本地即时判断超期用同一时刻，避免整天显示超期
+          // 按浏览器本地日期构造 17:00，避免 YYYY-MM-DD 被当作 UTC 零点后偏移到次日。
+          const parts = String(data.value).slice(0, 10).split('-').map(Number)
+          const stop_time = new Date(parts[0], parts[1] - 1, parts[2], 17, 0, 0).getTime() / 1000
           if (stop_time > new Date().getTime() / 1000) {
             this.taskList[data.section].list[data.index].is_end = false
           } else {

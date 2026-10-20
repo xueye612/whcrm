@@ -213,8 +213,8 @@
               <div class="head-btn__bd">
                 <div
                   v-if="taskData.stop_time"
-                  class="head-btn__bd--title">{{ taskData.stop_time | moment('YYYY年MM月DD日') }}</div>
-                <div class="head-btn__bd--des">结束时间</div>
+                  class="head-btn__bd--title">{{ taskData.stop_time | moment('YYYY年MM月DD日 HH:mm') }}</div>
+                <div class="head-btn__bd--des">结束时间（默认当天17:00截止）</div>
               </div>
               <i
                 v-show="taskData.stop_time"

@@ -585,7 +585,10 @@
             <el-option v-for="u in memberOptions" :key="u.id" :label="u.realname" :value="u.id"/>
           </el-select>
         </el-form-item>
-        <el-form-item label="截止时间"><el-date-picker v-model="convertForm.stop_time" type="date" value-format="yyyy-MM-dd" style="width:100%"/></el-form-item>
+        <el-form-item label="截止时间">
+          <el-date-picker v-model="convertForm.stop_time" type="date" value-format="yyyy-MM-dd" style="width:100%"/>
+          <div style="font-size:12px;color:#909399;line-height:1.6">默认当天 17:00 截止，提前 1 小时提醒</div>
+        </el-form-item>
         <el-form-item label="转换原因"><el-input v-model="convertForm.reason" :rows="2" type="textarea"/></el-form-item>
       </el-form>
       <span slot="footer"><el-button @click="convertDialog=false">取消</el-button><el-button :loading="convertLoading" type="primary" @click="submitConvertTask">确认转换</el-button></span>

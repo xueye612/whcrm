@@ -27,7 +27,7 @@
         v-model="sendStopTime"
         type="date"
         value-format="yyyy-MM-dd"
-        placeholder="" />
+        placeholder="截止(当日17:00)" />
       <xh-user-cell
         :value="mainUser"
         radio

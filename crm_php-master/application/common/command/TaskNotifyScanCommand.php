@@ -1,9 +1,10 @@
 <?php
 // +----------------------------------------------------------------------
-// | Description: 任务超时扫描
-// | 将已超期且未登记的任务登记为超时提醒事件（按 task_id+stop_time 去重）。
+// | Description: 任务截止提醒扫描（超期 + 到期前）
+// | 超期任务登记超时提醒（timeout），已进入提前一小时窗口且尚未到期的任务
+// | 登记到期前提醒（before_due），均按 task_id+stop_time 版本独立去重。
 // | 排除：无截止时间、已完成、已删除、已归档、工作流 取消/暂缓。
-// | 建议每 5 分钟运行一次。
+// | 建议每 1 分钟运行一次（16:00 到期前提醒 / 17:00 超期提醒的实际触发时刻）。
 // +----------------------------------------------------------------------
 namespace app\common\command;
 
@@ -19,7 +20,7 @@ class TaskNotifyScanCommand extends Command
     {
         $this->setName('task:notify:scan-timeout')
             ->addOption('limit', null, Option::VALUE_OPTIONAL, '单批扫描任务数', 200)
-            ->setDescription('扫描超期任务并登记超时提醒事件（建议5分钟运行一次）');
+            ->setDescription('扫描超期与临近截止任务并登记提醒事件（建议每1分钟运行一次）');
     }
 
     protected function execute(Input $input, Output $output)
@@ -29,17 +30,26 @@ class TaskNotifyScanCommand extends Command
             return 1;
         }
         $limit = max(1, (int)$input->getOption('limit'));
+        $queue = new TaskNotifyQueue();
         try {
-            $result = (new TaskNotifyQueue())->registerTimeoutEvents($limit);
+            $timeout = $queue->registerTimeoutEvents($limit);
         } catch (\Exception $e) {
             $output->error(sprintf('[%s] 超时扫描失败：%s', date('Y-m-d H:i:s'), $e->getMessage()));
             return 1;
         }
+        try {
+            $beforeDue = $queue->registerBeforeDueEvents($limit);
+        } catch (\Exception $e) {
+            $output->error(sprintf('[%s] 到期前扫描失败：%s', date('Y-m-d H:i:s'), $e->getMessage()));
+            return 1;
+        }
         $output->writeln(sprintf(
-            '[%s] scanned=%d registered=%d',
+            '[%s] timeout: scanned=%d registered=%d | before_due: scanned=%d registered=%d',
             date('Y-m-d H:i:s'),
-            $result['scanned'],
-            $result['registered']
+            $timeout['scanned'],
+            $timeout['registered'],
+            $beforeDue['scanned'],
+            $beforeDue['registered']
         ));
         return 0;
     }

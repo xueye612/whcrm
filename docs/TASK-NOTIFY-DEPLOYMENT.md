@@ -1,6 +1,10 @@
 # 任务钉钉通知：部署与现场验证说明
 
-本次改动：台账新建零通知；任务创建通知延迟 60 秒（等待期负责人变更合并，发送窗口内的变更发送后协调补登记）；任务超时提醒；负责人分配通知；全部由后台命令处理，不依赖浏览器计时。
+本次改动：台账新建零通知；任务创建通知延迟 60 秒（等待期负责人变更合并，发送窗口内的变更发送后协调补登记）；任务截止双阶段提醒（截止前 1 小时到期前提醒 + 超时提醒）；负责人分配通知；全部由后台命令处理，不依赖浏览器计时。
+
+截止时间新约定：仅日期输入（`YYYY-MM-DD`）统一为该日 17:00:00（Asia/Shanghai）截止；明确时间输入保留时分秒。默认 16:00 发一次到期前提醒（`before_due`），17:00 仍未完成发超期提醒（`timeout`）；两类事件按 `task_id + stop_time` 版本独立去重（`before_due:{task_id}:{stop_time}` 与 `timeout:{task_id}:{stop_time}`），互不抵消。触发时刻为 16:00/17:00，实际送达受后台轮询间隔、执行耗时和钉钉网络影响，不承诺整点零延迟。
+
+存量任务迁移到"原日期 17:00"使用独立工具（见第 8 节）。
 
 ## 1. 数据库迁移（新增表/列，不改既有数据）
 
@@ -20,16 +24,18 @@ mysql -u<user> -p <crm库> < crm_php-master/sql/task_owner_version.sql    # task
 
 | 入口 | 用途 | 频率 |
 | --- | --- | --- |
-| `php think task:notify:process --limit=20` 或 URL `process` | 处理到期事件 | 每 1 分钟 |
-| `php think task:notify:scan-timeout --limit=200` 或 URL `scan` | 扫描超期任务 | 每 5 分钟 |
+| `php think task:notify:process --limit=20` 或 URL `process` | 先扫描（超期+到期前）再处理到期事件 | 每 1 分钟 |
+| `php think task:notify:scan-timeout --limit=200` 或 URL `scan` | 扫描登记超期 + 到期前事件 | 每 1 分钟 |
 | `php think task:notify:baseline` 或 URL `baseline` | 历史积压基线（一次性） | 启用前手工 |
+
+`process` 入口在处理前先完成必要扫描（两类事件各 limit=200，幂等），减少"扫描/处理"两条计划任务先后顺序带来的额外延迟；因此即便只保留 process 一条每分钟调度，提醒也会正常登记与发送。
 
 ### 2.1 宝塔「访问 URL」调度（用户已确认采用）
 
 三个 HTTP 入口受同一专用密钥保护，复用 `TaskNotifyQueue`，不复制队列规则：
 
 - `https://s.u956.com/index.php/work/task_notify/process?key=<密钥>`（每分钟）
-- `https://s.u956.com/index.php/work/task_notify/scan?key=<密钥>`（每 5 分钟）
+- `https://s.u956.com/index.php/work/task_notify/scan?key=<密钥>`（每分钟）
 - `https://s.u956.com/index.php/work/task_notify/baseline?key=<密钥>`（手工，默认 dry-run；`&execute=1` 写基线）
 
 密钥配置：复制 `crm_php-master/config/task_notify_key.local.example.php` 为 `task_notify_key.local.php`（已 gitignore，不入库/部署包），填入 `url_key`（≥32 字节随机值，`php -r "echo bin2hex(random_bytes(32));"`）；或用环境变量 `TASK_NOTIFY_URL_KEY`。`baseline_allow_write` 仅首次启用时置 true，完成后改回 false 锁定。密钥缺失/错误（`hash_equals` 常量时间比较）返回 HTTP 403 且不查询业务表；未迁移返回 503；异常返回 500，详细错误记服务器日志且不输出密钥/webhook/手机号。
@@ -41,15 +47,15 @@ mysql -u<user> -p <crm库> < crm_php-master/sql/task_owner_version.sql    # task
 | 字段 | 填写 |
 | --- | --- |
 | 任务类型 | 访问 URL |
-| 名称 | 任务通知-处理 / 任务通知-超时扫描 |
-| 执行周期 | N 分钟（处理每 1 分钟；扫描每 5 分钟） |
+| 名称 | 任务通知-处理 / 任务通知-截止扫描 |
+| 执行周期 | N 分钟（处理每 1 分钟；扫描每 1 分钟） |
 | URL | 上面对应的 https URL（含 `?key=<密钥>`） |
 
 ### 2.2 CLI 调度（与 URL 二选一）
 
 ```cron
 * * * * * cd /path/to/crm_php-master && php think task:notify:process --loop=12 --sleep=5 >/dev/null 2>&1
-*/5 * * * * cd /path/to/crm_php-master && php think task:notify:scan-timeout >/dev/null 2>&1
+* * * * * cd /path/to/crm_php-master && php think task:notify:scan-timeout >/dev/null 2>&1
 ```
 
 URL 与 CLI 不要同时启用（会重复处理/重复发送）。命令在查询失败或未迁移时输出错误并以非零退出。
@@ -72,6 +78,7 @@ URL 与 CLI 不要同时启用（会重复处理/重复发送）。命令在查�
 - 发送失败重试：首次发送 + 最多 3 次重试（共 4 次尝试），间隔 60/120/180/240 秒；重试时重新读取当前负责人；耗尽后标记 failed（`last_error` 可查）。webhook 未配置直接标记失败不重试。
 - 并发领取：快照 CAS（id + 状态 + retry_count + next_attempt_time + due_time 全部匹配）+ 唯一 `claim_token`；完成/失败写回校验 token，旧快照/旧 token 不能再次领取或覆盖计数；僵死 sending（300 秒无进展）自动回收重试。
 - 超时提醒：按 `task_id + stop_time` 版本去重；扫描与发送前均按最新状态排除已完成(status=5，含工作流终态完成)/已删除(ishidden=1)/已归档/无截止时间/截止时间已变更（延期后不发旧提醒，新版本由扫描再登记）/工作流辅助状态为「取消、暂缓」的任务（登记后才变更为取消/暂缓/完成的，发送前复查拦截）。
+- 到期前提醒（before_due）：截止前 1 小时窗口内登记（仅 `stop_time - 3600 <= now < stop_time` 的任务），17:00 后不补发过时的到期前提醒（发送/重试前校验 `now < stop_time`，已到截止即取消，由超期提醒接管）；晚于 16:00 新建/改期但尚未截止的任务在下一轮扫描正常提醒。状态排除规则与超时提醒一致；16:00 已提醒、16:30 完成的任务在 17:00 不再提醒（timeout 事件发送前复查已完成即取消）。消息用「任务即将到期提醒」，显示实际截止日期时分与距截止时长，不显示"已超期"或负时长。
 - 定向提醒：接收人=当前负责人，无负责人时兜底创建人，不 @所有人。钉钉身份解析：`admin_user_threeparty.key='dingtalk_userid'`（atUserIds）优先，其次 `admin_user.mobile`（atMobiles，需与钉钉注册手机号一致，正文含 `@手机号`）；均未绑定时发普通消息并写日志原因。
   - **绑定录入说明**：当前应用没有 `dingtalk_userid` 的写入入口，需通过 SQL/运维方式维护（示例：`INSERT INTO 5kcrm_admin_user_threeparty (user_id, `key`, value) VALUES (<CRM用户ID>, 'dingtalk_userid', '<钉钉企业内userId>')`），或在 `admin_user.mobile` 填写与钉钉注册一致的手机号；上线前用受控测试群验证 @ 是否生效（[官方文档](https://open.dingtalk.com/document/orgapp/custom-robot-access)）。
 - Excel 批量导入的任务不发送创建通知（`_skip_create_notify`），避免刷屏（**待用户确认的策略**）。
@@ -128,3 +135,16 @@ php crm_php-master/tests/run_url_http_test.php
 ## 7. 回滚
 
 停掉两个调度即可停止发送；代码回滚不影响业务表。删除测试数据：`DROP TABLE IF EXISTS 5kcrm_task_notify_event;`（仅在确认放弃通知功能时）。
+
+## 8. 存量任务截止时间迁移（17:00 统一）
+
+独立工具 `crm_php-master/tools/migrate_task_due_time.php`（默认 dry-run，显式执行/核验/回滚；审计表见 `deployment/sql/20261019_task_due_time_forward.sql`，核验/回滚说明见同目录 verify/rollback_notes）：
+
+```bash
+php crm_php-master/tools/migrate_task_due_time.php                                    # dry-run：候选/变化数量、日期分布、脱敏样本、新截止已过去数量
+php crm_php-master/tools/migrate_task_due_time.php --execute [--executed-by=姓名]     # 执行（逐任务事务 + 条件更新 + 审计 + 通知事件衔接）
+php crm_php-master/tools/migrate_task_due_time.php --verify   --batch=<batch_id>      # 核验（含漂移清单数量）
+php crm_php-master/tools/migrate_task_due_time.php --rollback --batch=<batch_id>      # 回滚（逐任务事务；状态/截止漂移进入冲突清单）
+```
+
+执行顺序建议：发布新代码 → 暂停两条通知调度并确认无 sending 在途事件 → dry-run 评审 → `--execute` → `--verify` → 恢复调度。通知衔接：新截止时间已过去的任务插入新版本 suppressed 隔离事件（继承基线语义，避免"零点变 17:00"重复超期提醒）；旧版本 pending/failed 事件不改动（发送前 stop_time 版本校验自然取消，回滚后自然恢复）；新截止在未来的任务由扫描按新时间登记。到期前窗口已经过去的历史任务不补发到期前提醒；迁移执行落在当天 16:00–17:00 之间时，尚未到期的当天任务在下一轮扫描正常提醒。

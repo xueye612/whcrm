@@ -1304,6 +1304,60 @@ class Task extends ApiCommon
     }
 
     /**
+     * 评估任务说明默认值（workflowRead 默认值与 evaluate 兜底共用同一来源优先级）：
+     * 有效的已有 task_workflow.acceptance_criteria → 当前任务 task.description →
+     * 实际关联 customer_ledger.description（按 ledger_id 升序取第一条有描述的，
+     * 多台账关联时确定性选取，不按名称猜测）。
+     * 台账通过 customer_ledger.task_id 实际关联；调用方需已完成任务读取鉴权
+     * （workflowRead / evaluate 均已校验），兜底查询不扩大读取范围。
+     * 描述来源均做富文本有效性判断与白名单清洗；返回 [说明, 来源]，来源为
+     * workflow / task / ledger，无可用来源返回 ['', '']。
+     *
+     * @param int $taskId
+     * @param array|null|false $wf
+     * @return array [string, string]
+     */
+    protected function resolveDefaultAcceptanceCriteria($taskId, $wf, $userId = 0)
+    {
+        if ($wf) {
+            $workflowCriteria = \app\work\logic\TaskDueTime::sanitizeRichText((string)$wf['acceptance_criteria']);
+            if (\app\work\logic\TaskDueTime::hasRichTextContent($workflowCriteria)) {
+                return [$workflowCriteria, 'workflow'];
+            }
+        }
+        try {
+            $desc = (string)Db::name('task')->where('task_id', $taskId)->value('description');
+        } catch (\Exception $e) {
+            $desc = '';
+        }
+        $desc = \app\work\logic\TaskDueTime::sanitizeRichText($desc);
+        if (\app\work\logic\TaskDueTime::hasRichTextContent($desc)) {
+            return [$desc, 'task'];
+        }
+        try {
+            $ledgerQuery = Db::name('customer_ledger')
+                ->where('task_id', $taskId)
+                ->field('ledger_id');
+            $ledgerIds = $ledgerQuery->column('ledger_id');
+            if ($userId > 0) {
+                $ledgerIds = (new \app\ledger\model\CustomerLedger())->filterIdsByScope(array_map('intval', (array)$ledgerIds), $userId);
+            }
+            $ledgers = empty($ledgerIds) ? [] : Db::name('customer_ledger')
+                ->where('ledger_id', 'in', $ledgerIds)->field('ledger_id,description')->order('ledger_id asc')->select();
+        } catch (\Exception $e) {
+            $ledgers = [];
+        }
+        foreach ((array)$ledgers as $lg) {
+            $lgDesc = (string)($lg['description'] ?? '');
+            $lgDesc = \app\work\logic\TaskDueTime::sanitizeRichText($lgDesc);
+            if (\app\work\logic\TaskDueTime::hasRichTextContent($lgDesc)) {
+                return [$lgDesc, 'ledger'];
+            }
+        }
+        return ['', ''];
+    }
+
+    /**
      * 读取任务工作流与测试信息（需查看权限）
      * 权限校验优先于测试任务判断：先确认查看/管理权限，再判断任务类型，
      * 避免向无权限用户暴露任务类型信息。测试任务不读取/创建 task_workflow。
@@ -1413,6 +1467,11 @@ class Task extends ApiCommon
                 }
             }
         }
+        // 评估说明默认值：已有说明 → 任务描述 → 关联台账描述（与 evaluate 兜底同源）。
+        // 仅作为默认初始化返回（default_*），不伪装成已保存的评估结果；原有 acceptance_criteria 字段语义不变。
+        list($defaultCriteria, $defaultSource) = $this->resolveDefaultAcceptanceCriteria($taskId, $wf, (int)$this->userInfo['id']);
+        $data['default_acceptance_criteria'] = $defaultCriteria;
+        $data['default_criteria_source'] = $defaultSource; // workflow / task / ledger / ''
         // 查询最近一次客户退回原因
         $lastReturn = Db::name('task_transition_log')
             ->where(['task_id' => $taskId, 'action' => 'customer_return'])
@@ -1543,15 +1602,28 @@ class Task extends ApiCommon
         $initW = trim((string)($param['init_w'] ?? ''));
         $initR = trim((string)($param['init_r'] ?? ''));
         $initK = trim((string)($param['init_k'] ?? ''));
-        $acceptanceCriteria = trim((string)($param['acceptance_criteria'] ?? ''));
         $mainUserId = (int)($param['main_user_id'] ?? 0);
         $stopTime = (string)($param['stop_time'] ?? '');
         if ($initW === '' || $initR === '' || $initK === '') return resultArray(['error' => '评估必须填写完整初始 W/R/K']);
-        if ($acceptanceCriteria === '') return resultArray(['error' => '评估必须填写任务说明']);
         if ($mainUserId <= 0) return resultArray(['error' => '评估必须指定负责人']);
         if ($stopTime === '') return resultArray(['error' => '评估必须指定截止时间']);
-        $stopTs = strtotime($stopTime);
+        // 截止时间统一解析：仅日期 → 该日 17:00；明确时间保留时分秒；非法严格拒绝
+        $stopTs = \app\work\logic\TaskDueTime::parse($stopTime);
         if ($stopTs === false || $stopTs <= 0) return resultArray(['error' => '截止时间格式无效']);
+        if ((int)($task['start_time'] ?? 0) > 0 && (int)$task['start_time'] > $stopTs) {
+            return resultArray(['error' => '截止时间不能早于开始时间']);
+        }
+        // 任务说明：用户提交了有效内容（富文本语义）则保存用户版本；
+        // 未提交有效说明时按 已有说明 → 任务描述 → 关联台账描述 兜底（与 workflowRead 默认值同源）；
+        // 所有来源都为空才要求手填
+        $criteriaRaw = (string)($param['acceptance_criteria'] ?? '');
+        if (\app\work\logic\TaskDueTime::hasRichTextContent($criteriaRaw)) {
+            $acceptanceCriteria = \app\work\logic\TaskDueTime::sanitizeRichText($criteriaRaw);
+        } else {
+            list($fallback) = $this->resolveDefaultAcceptanceCriteria($taskId, $wf, (int)$this->userInfo['id']);
+            if ($fallback === '') return resultArray(['error' => '评估必须填写任务说明']);
+            $acceptanceCriteria = $fallback;
+        }
         foreach (['init_w' => $initW, 'init_r' => $initR, 'init_k' => $initK] as $f => $val) {
             $err = $this->wf()->validateWrkField($f, $val);
             if ($err) return resultArray(['error' => $err]);

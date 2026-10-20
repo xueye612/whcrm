@@ -156,7 +156,8 @@ try {
     // 正确密钥 + 多余参数（不接受调用方控制）
     list($code, $body) = http($appBase . '/process?key=' . $keyReady . '&limit=999&type=assign&to=5&user_id=1');
     $j = jsonBody($body, '正确密钥');
-    uCheck($code === 200 && $j['code'] === 0 && isset($j['data']['claimed']), 'A: 正确密钥 200 且返回统计');
+    uCheck($code === 200 && $j['code'] === 0 && isset($j['data']['process']['claimed']), 'A: 正确密钥 200 且返回统计');
+    uCheck(isset($j['data']['scan_timeout']['registered']) && isset($j['data']['scan_before_due']['registered']), 'A: process 先完成两类扫描并返回统计');
 
     // ===== B. 重复访问不重复发送 =====
     $t1 = $mkTask($ua);
@@ -184,15 +185,19 @@ try {
     uCheck($ev3['status'] === 'pending', 'C2: 未到 due_time 保持 pending');
     uCheck(mockCount($mockLog, $marker . '-T') === 2, 'C2: 未到 due_time 不发送（仍只有 B/C 两条）');
 
-    // ===== D. 超时扫描与处理 =====
+    // ===== D. 截止扫描与处理（超时 + 到期前）=====
     $overdueStop = time() - 3600;
     $overdue = $mkTask($ua, $overdueStop);
+    $beforeDueStop = time() + 1800; // 窗口内（30 分钟后截止）
+    $beforeDueTask = $mkTask($ua, $beforeDueStop);
     list($code, $body) = http($appBase . '/scan?key=' . $keyReady);
     $j = jsonBody($body, 'scan');
-    uCheck($code === 200 && ($j['data']['registered'] ?? 0) >= 1, 'D: scan 登记超时事件');
+    uCheck($code === 200 && ($j['data']['timeout']['registered'] ?? 0) >= 1, 'D: scan 登记超时事件');
     uCheck($evRow('timeout:' . $overdue . ':' . $overdueStop)['status'] === 'pending', 'D: 超时事件 pending');
+    uCheck($evRow('before_due:' . $beforeDueTask . ':' . $beforeDueStop)['status'] === 'pending', 'D: scan 登记窗口内到期前事件');
     http($appBase . '/process?key=' . $keyReady);
     uCheck($evRow('timeout:' . $overdue . ':' . $overdueStop)['status'] === 'sent', 'D: process 发送超时通知');
+    uCheck($evRow('before_due:' . $beforeDueTask . ':' . $beforeDueStop)['status'] === 'sent', 'D: process 发送到期前通知');
     $before = mockCount($mockLog, $marker . '-T');
     http($appBase . '/scan?key=' . $keyReady);
     http($appBase . '/process?key=' . $keyReady);

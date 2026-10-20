@@ -35,6 +35,12 @@ class TaskNotifyProcessCommand extends Command
         $queue = new TaskNotifyQueue();
         for ($i = 0; $i < $loop; $i++) {
             try {
+                // 首轮先完成必要扫描（超期+到期前），减少两条计划任务先后顺序的延迟；
+                // 扫描幂等，循环内不重复扫描
+                if ($i === 0) {
+                    $queue->registerTimeoutEvents($limit);
+                    $queue->registerBeforeDueEvents($limit);
+                }
                 $stats = $queue->processDueEvents($limit);
             } catch (\Exception $e) {
                 $output->error(sprintf('[%s] 通知处理失败：%s', date('Y-m-d H:i:s'), $e->getMessage()));

@@ -616,6 +616,70 @@ try {
     nCheck($evRow('timeout:' . $bNew . ':' . ($now - 60))['status'] === 'sent', 'baseline: 截止后新增任务收到超时提醒');
     nCheck($evRow('timeout:' . $bOld . ':2')['status'] === 'suppressed', 'baseline: 历史积压不广播');
 
+    // ===== 13. 到期前提醒（before_due）：窗口登记/幂等/发送前窗口与状态复查/与超时互不抵消/改期失效 =====
+    $now2 = time();
+    $bdFar = $mkTask($userA, $now2 + 3700, 1, 0, 0, 'BD-FAR');   // 未进入提前窗口
+    $bdIn = $mkTask($userA, $now2 + 1800, 1, 0, 0, 'BD-IN');     // 窗口内
+    $bdPast = $mkTask($userA, $now2 - 100, 1, 0, 0, 'BD-PAST');  // 已到期
+    $bdDone = $mkTask($userA, $now2 + 1800, 5, 0, 0, 'BD-DONE'); // 已完成
+    $queue->registerBeforeDueEvents(100);
+    nCheck($evRow('before_due:' . $bdFar . ':' . ($now2 + 3700)) === null, 'before_due: 未进入提前一小时窗口不登记');
+    $bdInEv = $evRow('before_due:' . $bdIn . ':' . ($now2 + 1800));
+    nCheck($bdInEv && $bdInEv['status'] === 'pending', 'before_due: 窗口内任务登记为 pending');
+    nCheck($evRow('before_due:' . $bdPast . ':' . ($now2 - 100)) === null, 'before_due: 已到期任务不登记（不补发过时提前提醒）');
+    nCheck($evRow('before_due:' . $bdDone . ':' . ($now2 + 1800)) === null, 'before_due: 已完成任务排除');
+    $queue->registerBeforeDueEvents(100);
+    nCheck((int)Db::name('task_notify_event')->where('event_type', 'before_due')->where('task_id', $bdIn)->count() === 1, 'before_due: 重复扫描不重复登记');
+
+    // 发送：消息为"任务即将到期"，不显示"已超期"
+    $forceDue('before_due:' . $bdIn . ':' . ($now2 + 1800));
+    $queue->processDueEvents(1000, $dingTalk);
+    nCheck($evRow('before_due:' . $bdIn . ':' . ($now2 + 1800))['status'] === 'sent', 'before_due: 窗口内事件发送成功');
+    $bdInCalls = $callsFor($marker . '-BD-IN');
+    nCheck(count($bdInCalls) === 1, 'before_due: 恰好一条到期前消息');
+    nCheck(strpos($bdInCalls[0]['body']['markdown']['text'], '任务即将到期') !== false, 'before_due: 消息使用"任务即将到期"');
+    nCheck(strpos($bdInCalls[0]['body']['markdown']['text'], '已超期') === false, 'before_due: 不得显示已超期');
+    nCheck(strpos($bdInCalls[0]['body']['markdown']['text'], '距截止') !== false, 'before_due: 显示距截止时长');
+
+    // 16:00 已提醒、16:30 完成 → 17:00 超期提醒发送前取消
+    $bdC = $mkTask($userA, $now2 + 1800, 1, 0, 0, 'BD-COMPLETE');
+    $queue->registerBeforeDueEvents(100);
+    $forceDue('before_due:' . $bdC . ':' . ($now2 + 1800));
+    $queue->processDueEvents(1000, $dingTalk);
+    nCheck($evRow('before_due:' . $bdC . ':' . ($now2 + 1800))['status'] === 'sent', 'bd→timeout: 到期前提醒已发出');
+    Db::name('task')->where('task_id', $bdC)->update(['stop_time' => $now2 - 10]);
+    $scanUntil('timeout:' . $bdC . ':' . ($now2 - 10));
+    Db::name('task')->where('task_id', $bdC)->update(['status' => 5]);
+    $forceDue('timeout:' . $bdC . ':' . ($now2 - 10));
+    $queue->processDueEvents(1000, $dingTalk);
+    nCheck($evRow('timeout:' . $bdC . ':' . ($now2 - 10))['status'] === 'canceled', 'bd→timeout: 到期前提醒过又完成的任务，超期提醒取消');
+    nCheck(count($callsFor($marker . '-BD-COMPLETE', false)) === 1, 'bd→timeout: 17:00 不再发超期消息');
+
+    // 服务恢复后不补发过时的到期前提醒（发送前已到截止 → 取消）
+    $bdStale = $mkTask($userA, $now2 + 60, 1, 0, 0, 'BD-STALE');
+    $queue->registerBeforeDueEvents(100);
+    Db::name('task')->where('task_id', $bdStale)->update(['stop_time' => $now2 - 5]);
+    $forceDue('before_due:' . $bdStale . ':' . ($now2 + 60));
+    $queue->processDueEvents(1000, $dingTalk);
+    nCheck($evRow('before_due:' . $bdStale . ':' . ($now2 + 60))['status'] === 'canceled', 'before_due: 发送前已到截止时间，过时提醒取消');
+    nCheck(count($callsFor($marker . '-BD-STALE', false)) === 0, 'before_due: 过时提醒未发送');
+
+    // 两类事件互不抵消：BD-IN 已发 before_due，到期后 timeout 正常登记并发送
+    Db::name('task')->where('task_id', $bdIn)->update(['stop_time' => $now2 - 20]);
+    $scanUntil('timeout:' . $bdIn . ':' . ($now2 - 20));
+    $forceDue('timeout:' . $bdIn . ':' . ($now2 - 20));
+    $queue->processDueEvents(1000, $dingTalk);
+    nCheck($evRow('timeout:' . $bdIn . ':' . ($now2 - 20))['status'] === 'sent', '双阶段: 到期前已提醒后超期提醒仍发送（互不抵消）');
+    nCheck(count($callsFor($marker . '-BD-IN')) === 2, '双阶段: 先后两条消息（即将到期+超时提醒）');
+
+    // 改期使旧版本 before_due 失效
+    $bdRep = $mkTask($userA, $now2 + 1800, 1, 0, 0, 'BD-REP');
+    $queue->registerBeforeDueEvents(100);
+    Db::name('task')->where('task_id', $bdRep)->update(['stop_time' => $now2 + 86400]);
+    $forceDue('before_due:' . $bdRep . ':' . ($now2 + 1800));
+    $queue->processDueEvents(1000, $dingTalk);
+    nCheck($evRow('before_due:' . $bdRep . ':' . ($now2 + 1800))['status'] === 'canceled', 'before_due: 改期后旧截止版本事件取消');
+
     Db::rollback();
 } catch (Throwable $e) {
     Db::rollback();

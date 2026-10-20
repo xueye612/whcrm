@@ -2,13 +2,15 @@
 -- 任务钉钉通知事件表
 -- 用途：
 --   1) 任务创建后延迟 60 秒发送创建通知（等待期内负责人变更合并，只通知最终负责人）
---   2) 任务超时扫描登记超时提醒（按 task_id + stop_time 版本去重，延期后不发旧提醒）
+--   2) 截止提醒双阶段：到期前提醒（before_due，截止前 1 小时窗口内登记，发送前
+--      校验未到期）与超时提醒（timeout，已超期）；均按 task_id + stop_time 版本
+--      独立去重，两类事件互不抵消，延期后不发旧提醒
 -- 部署：在 CRM 数据库执行本文件；仅新增表，不修改既有表。
 -- ----------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS `5kcrm_task_notify_event` (
   `id` int(11) NOT NULL AUTO_INCREMENT COMMENT '主键',
-  `dedup_key` varchar(128) NOT NULL COMMENT '去重键：create:{task_id} / timeout:{task_id}:{stop_time}',
-  `event_type` varchar(20) NOT NULL COMMENT '事件类型：create/timeout',
+  `dedup_key` varchar(128) NOT NULL COMMENT '去重键：create:{task_id} / timeout:{task_id}:{stop_time} / before_due:{task_id}:{stop_time}',
+  `event_type` varchar(20) NOT NULL COMMENT '事件类型：create/timeout/before_due/assign',
   `task_id` int(11) NOT NULL DEFAULT 0 COMMENT '任务ID',
   `stop_time` int(11) NOT NULL DEFAULT 0 COMMENT '版本戳：超时事件=登记时截止时间；分配事件=登记时 task.update_time 变更版本',
   `operator_user_id` int(11) NOT NULL DEFAULT 0 COMMENT '触发操作人',

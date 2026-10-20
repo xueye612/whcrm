@@ -4,9 +4,12 @@
 // | 1) 任务创建后延迟 CREATE_DELAY 秒发送创建通知；等待期内负责人变更
 // |    合并进创建通知，发送时读取最新负责人；发送成功后发现负责人已变，
 // |    补登记当前负责人的分配通知，避免漏发。
-// | 2) 超时扫描登记超时提醒，按 task_id + stop_time 版本去重（扫描排除已
-// |    登记版本，避免固定排序占用批量名额）；发送前重读任务状态/负责人/
-// |    截止时间/工作流辅助状态，延期后不发旧提醒。
+// | 2) 截止提醒双阶段：到期前提醒（before_due，截止前 1 小时，仅登记已进入
+// |    提前窗口且尚未到期的任务）与超时提醒（timeout，已超期）。两类事件按
+// |    task_id + stop_time 版本独立去重（before_due:{task_id}:{stop_time} 与
+// |    timeout:{task_id}:{stop_time}），互不抵消；发送前重读任务状态/负责人/
+// |    截止时间/工作流辅助状态，延期后不发旧提醒，到期后不补发过时的到期前
+// |    提醒（发送前窗口校验不通过即取消，由超期提醒接管）。
 // | 3) 分配通知按「任务 + 真实负责人变更版本（task.owner_version，由变更
 // |    入口与负责人更新同语句原子递增）」去重：同一变更任意状态幂等（重试
 // |    走原事件），真正再次接手（版本递增）才建立新事件。
@@ -29,6 +32,7 @@ class TaskNotifyQueue
 {
     const EVENT_CREATE = 'create';
     const EVENT_TIMEOUT = 'timeout';
+    const EVENT_BEFORE_DUE = 'before_due';
     const EVENT_ASSIGN = 'assign';
 
     const STATUS_PENDING = 'pending';
@@ -304,7 +308,58 @@ class TaskNotifyQueue
             if ($taskId <= 0 || $stopTime <= 0) {
                 continue;
             }
-            if ($this->insertTimeoutEvent($taskId, $stopTime, self::STATUS_PENDING, $now)) {
+            if ($this->insertDueEvent(self::EVENT_TIMEOUT, $taskId, $stopTime, self::STATUS_PENDING, $now)) {
+                $registered++;
+            }
+        }
+        return ['registered' => $registered, 'scanned' => count($rows)];
+    }
+
+    /**
+     * 到期前提醒扫描：登记已进入提前一小时窗口且尚未到期的任务。
+     * 仅命中 stop_time - BEFORE_DUE_LEAD <= now < stop_time 的任务；
+     * 已到/过截止时间的任务不再登记到期前提醒（由超时扫描登记 timeout 事件）。
+     * 排除与超时扫描一致：无截止时间、已完成、已删除、已归档、工作流 取消/暂缓；
+     * 已登记当前 (task_id, stop_time) 版本 before_due 事件的任务在查询中即被排除。
+     * 查询失败抛出异常，由命令报告失败。
+     *
+     * @param int $limit
+     * @return array [registered => int, scanned => int]
+     * @throws \Exception
+     */
+    public function registerBeforeDueEvents($limit = 0)
+    {
+        self::requireReady();
+        $limit = $limit > 0 ? (int)$limit : self::SCAN_LIMIT;
+        $now = time();
+        $rows = Db::name('task')->alias('t')
+            ->join('__TASK_WORKFLOW__ wf', 'wf.task_id = t.task_id', 'LEFT')
+            ->join('__TASK_NOTIFY_EVENT__ ev', "ev.task_id = t.task_id AND ev.event_type = '" . self::EVENT_BEFORE_DUE . "' AND ev.stop_time = t.stop_time", 'LEFT')
+            ->where('t.stop_time', '>', 0)
+            ->where('t.stop_time', '>', $now)
+            ->where('t.stop_time', '<=', $now + TaskDueTime::BEFORE_DUE_LEAD)
+            ->where('t.status', '<>', 5)
+            ->where('t.ishidden', 0)
+            ->where('t.is_archive', 0)
+            ->where('ev.id', 'null')
+            ->where(function ($query) {
+                $query->where('wf.aux_status', 'not in', ['取消', '暂缓'])
+                    ->whereOr('wf.aux_status', 'null');
+            })
+            ->field('t.task_id, t.stop_time')
+            ->order('t.stop_time asc, t.task_id asc')
+            ->limit($limit)
+            ->select();
+
+        $registered = 0;
+        foreach ($rows as $row) {
+            $taskId = (int)$row['task_id'];
+            $stopTime = (int)$row['stop_time'];
+            if ($taskId <= 0 || $stopTime <= 0) {
+                continue;
+            }
+            // 登记即到期可发：晚于提前点（如 16:00 后）新建/改期的任务在下一轮扫描即提醒
+            if ($this->insertDueEvent(self::EVENT_BEFORE_DUE, $taskId, $stopTime, self::STATUS_PENDING, $now, $now)) {
                 $registered++;
             }
         }
@@ -362,7 +417,7 @@ class TaskNotifyQueue
                     $registered++;
                     continue;
                 }
-                if ($this->insertTimeoutEvent($taskId, $stopTime, self::STATUS_SUPPRESSED, time())) {
+                if ($this->insertDueEvent(self::EVENT_TIMEOUT, $taskId, $stopTime, self::STATUS_SUPPRESSED, time())) {
                     $registered++;
                 }
             }
@@ -370,16 +425,16 @@ class TaskNotifyQueue
         return ['registered' => $registered, 'scanned' => $scanned, 'dry_run' => $dryRun];
     }
 
-    protected function insertTimeoutEvent($taskId, $stopTime, $status, $now)
+    protected function insertDueEvent($eventType, $taskId, $stopTime, $status, $now, $dueTime = null)
     {
         $row = [
-            'dedup_key' => self::EVENT_TIMEOUT . ':' . $taskId . ':' . $stopTime,
-            'event_type' => self::EVENT_TIMEOUT,
+            'dedup_key' => $eventType . ':' . $taskId . ':' . $stopTime,
+            'event_type' => $eventType,
             'task_id' => $taskId,
             'stop_time' => $stopTime,
             'operator_user_id' => 0,
             'status' => $status,
-            'due_time' => $now,
+            'due_time' => $dueTime === null ? $now : $dueTime,
             'retry_count' => 0,
             'next_attempt_time' => 0,
             'claim_time' => 0,
@@ -553,6 +608,35 @@ class TaskNotifyQueue
             }
         }
 
+        if ($event['event_type'] === self::EVENT_BEFORE_DUE) {
+            if ((int)$task['status'] === 5) {
+                return $this->markCanceled($event, $token, '任务已完成');
+            }
+            if ((int)$task['is_archive'] === 1) {
+                return $this->markCanceled($event, $token, '任务已归档');
+            }
+            if ((int)$task['stop_time'] <= 0) {
+                return $this->markCanceled($event, $token, '任务已无截止时间');
+            }
+            if ((int)$task['stop_time'] !== (int)$event['stop_time']) {
+                // 改期使旧截止版本事件失效；新版本由扫描重新登记
+                return $this->markCanceled($event, $token, '截止时间已变更，放弃旧提醒');
+            }
+            // 发送/重试前窗口校验：已到截止时间不再发到期前提醒（超期提醒由 timeout 事件接管），
+            // 服务恢复后过时的 before_due 事件不补发
+            if ($now >= (int)$task['stop_time']) {
+                return $this->markCanceled($event, $token, '已到截止时间，到期前提醒作废（由超期提醒处理）');
+            }
+            try {
+                $auxStatus = (string)Db::name('task_workflow')->where('task_id', $taskId)->value('aux_status');
+                if (in_array($auxStatus, ['取消', '暂缓'], true)) {
+                    return $this->markCanceled($event, $token, '工作流最新状态为' . $auxStatus);
+                }
+            } catch (\Exception $e) {
+                // 工作流表不存在时按任务表状态判断
+            }
+        }
+
         if ($event['event_type'] === self::EVENT_ASSIGN) {
             // 发送/重试前重读负责人变更版本：已出现更新版本说明该变更被取代，
             // 取消本事件（新变更由新版本事件通知），禁止重试旧负责人的通知
@@ -579,6 +663,16 @@ class TaskNotifyQueue
                 'target_user_ids' => [$recipientId],
                 'stop_time_text' => $task['stop_time'] ? date('Y-m-d H:i', (int)$task['stop_time']) : '-',
                 'overdue_text' => $task['stop_time'] ? $this->formatDuration($now - (int)$task['stop_time']) : '-'
+            ];
+        } elseif ($event['event_type'] === self::EVENT_BEFORE_DUE) {
+            // 到期前提醒：不显示"已超期"，仅显示距截止时长（非负）
+            $eventName = '任务即将到期';
+            $extra = [
+                'summary' => '任务即将到期提醒',
+                'status_text' => ((int)$task['status'] === 5) ? '已完成' : '未完成',
+                'target_user_ids' => [$recipientId],
+                'stop_time_text' => $task['stop_time'] ? date('Y-m-d H:i', (int)$task['stop_time']) : '-',
+                'due_in_text' => $task['stop_time'] ? $this->formatDuration((int)$task['stop_time'] - $now) : '-'
             ];
         } elseif ($event['event_type'] === self::EVENT_ASSIGN) {
             $eventName = '任务负责人变更';

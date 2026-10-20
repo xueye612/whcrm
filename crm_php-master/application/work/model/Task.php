@@ -296,7 +296,7 @@ class Task extends Common
 
         # 日期格式
         $taskInfo['start_time'] = !empty($taskInfo['start_time']) ? date('Y-m-d', $taskInfo['start_time']) : null;
-        $taskInfo['stop_time'] = !empty($taskInfo['stop_time']) ? date('Y-m-d', $taskInfo['stop_time']) : null;
+        $taskInfo['stop_time'] = !empty($taskInfo['stop_time']) ? date('Y-m-d H:i:s', $taskInfo['stop_time']) : null;
         $taskInfo['hidden_time'] = !empty($taskInfo['hidden_time']) ? date('Y-m-d H:i:s', $taskInfo['hidden_time']) : null;
 
         $userlist = $userModel->getDataByStr($taskInfo['owner_user_id']);
@@ -345,7 +345,7 @@ class Task extends Common
                 'realname' => $value['realname']
             ];
             $subTaskList[$key]['thumb_img'] = $value['thumb_img'] ? getFullPath($value['thumb_img']) : '';
-            $subTaskList[$key]['stop_time'] = !empty($value['stop_time']) ? date('Y-m-d', $value['stop_time']) : null;
+            $subTaskList[$key]['stop_time'] = !empty($value['stop_time']) ? date('Y-m-d H:i:s', $value['stop_time']) : null;
             if ($value['status'] == 5) ++$complete;
         }
         # 子任务
@@ -440,13 +440,16 @@ class Task extends Common
         $param['owner_user_id'] = ','.$main_user_id.','; //参与人
         $param['main_user_id'] = $main_user_id; //负责人
         $param['start_time']   = !empty($param['start_time']) ? strtotime($param['start_time']) : 0;
-        $param['stop_time']    = !empty($param['stop_time'])  ? strtotime($param['stop_time'])  : 0;
+        // 截止时间统一解析：仅日期 → 该日 17:00（Asia/Shanghai）；明确时间保留时分秒；非法严格拒绝
+        $stopParsed = \app\work\logic\TaskDueTime::parse(isset($param['stop_time']) ? $param['stop_time'] : '');
+        if ($stopParsed === false) {
+            $this->error = '截止时间格式无效';
+            return false;
+        }
+        $param['stop_time'] = $stopParsed;
         if (!empty($param['stop_time']) && $param['start_time'] > $param['stop_time']) {
             $this->error = '截止时间不能在开始时间之前';
             return false;
-        }
-        if ((!empty($param['start_time']) || !empty($param['stop_time'])) && $param['start_time'] == $param['stop_time']) {
-            $param['stop_time'] = $param['start_time'] + 86399;
         }
         $this->data($param)->allowField(true)->save();
         $task_id = $this->task_id;
@@ -505,7 +508,13 @@ class Task extends Common
             if (!empty($subtask)) {
                 $subtaskData = [];
                 foreach ($subtask as $key => $value) {
-                    $stopTime    = !empty($value['stop_time'])     ? strtotime($value['stop_time']) : 0;
+                    // 子任务截止时间同样按统一规则解析（仅日期 → 当日 17:00）
+                    $subStop = \app\work\logic\TaskDueTime::parse(isset($value['stop_time']) ? $value['stop_time'] : '');
+                    if ($subStop === false) {
+                        $this->error = '子任务截止时间格式无效';
+                        return false;
+                    }
+                    $stopTime    = $subStop;
                     $ownerUserId = !empty($value['owner_user_id']) ? $value['owner_user_id']        : $param['create_user_id'];
 
                     $subtaskData[] = [
@@ -574,8 +583,20 @@ class Task extends Common
             unset($param[$value]);
         }
 
-        # 调整时间参数格式
-        if (!empty($param['stop_time']))  $param['stop_time']  = strtotime($param['stop_time']);
+        # 调整时间参数格式（截止时间统一解析：仅日期 → 该日 17:00；非法严格拒绝）
+        if (isset($param['stop_time']) && $param['stop_time'] !== '' && $param['stop_time'] !== null) {
+            $stopParsed = \app\work\logic\TaskDueTime::parse($param['stop_time']);
+            if ($stopParsed === false) {
+                $this->error = '截止时间格式无效';
+                return false;
+            }
+            $param['stop_time'] = $stopParsed;
+            $currentStart = (int)$this->where('task_id', (int)$param['task_id'])->value('start_time');
+            if ($currentStart > 0 && $param['stop_time'] > 0 && $currentStart > $param['stop_time']) {
+                $this->error = '截止时间不能早于开始时间';
+                return false;
+            }
+        }
         if (!empty($param['start_time'])) $param['start_time'] = strtotime($param['start_time']);
 
         if (empty($param['stop_time'])  && $param['stop_time'] === null)  unset($param['stop_time']);
@@ -595,7 +616,7 @@ class Task extends Common
                 break;
             case 'stop_time' :
                 if ($param['stop_time']) {
-                    $data['after'] = date("Y-m-d", $param['stop_time']);
+                    $data['after'] = date("Y-m-d H:i", $param['stop_time']);
                 } else {
                     $data['after'] = '无';
                 }
@@ -1054,7 +1075,7 @@ class Task extends Common
                 $taskList[$key]['main_user'] = $value['main_user_id'] ? $userModel->getDataById($value['main_user_id']) : NULL;
                 $taskList[$key]['relationCount'] = $this->getRelationCount($value['task_id']);
                 $is_end = 0;
-                if (!empty($value['stop_time']) && (strtotime(date('Ymd')) + 86399 > $value['stop_time'])) $is_end = 1;
+                if (!empty($value['stop_time']) && (time() > $value['stop_time'])) $is_end = 1;
                 $taskList[$key]['is_end'] = $is_end;
                 $taskList[$key]['checked'] = ($value['status'] == '5') ? true : false;
                 $taskList[$key]['stop_time'] = !empty($value['stop_time']) ? date('Y-m-d H:i:s', $value['stop_time']) : null;
@@ -1215,7 +1236,7 @@ class Task extends Common
                 $taskList[$key]['main_user'] = $value['main_user_id'] ? $userModel->getDataById($value['main_user_id']) : NULL;
                 $taskList[$key]['relationCount'] = $this->getRelationCount($value['task_id']);
                 $is_end = 0;
-                if (!empty($value['stop_time']) && (strtotime(date('Ymd')) + 86399 > $value['stop_time'])) $is_end = 1;
+                if (!empty($value['stop_time']) && (time() > $value['stop_time'])) $is_end = 1;
                 $taskList[$key]['is_end'] = $is_end;
                 $taskList[$key]['checked'] = ($value['status'] == '5') ? true : false;
                 // 工作流 W/R/K 数据（兼容前端 snake_case 和 camelCase）
@@ -1507,7 +1528,7 @@ class Task extends Common
             $value['lableList'] = $lableList;
             $value['main_user'] = ((int)$value['main_user_id'] > 0 && isset($mainUserMap[(int)$value['main_user_id']])) ? $mainUserMap[(int)$value['main_user_id']] : null;
             $isEnd = 0;
-            if (!empty($value['stop_time']) && (strtotime(date('Ymd')) + 86399 > $value['stop_time'])) $isEnd = 1;
+            if (!empty($value['stop_time']) && (time() > $value['stop_time'])) $isEnd = 1;
             $value['is_end'] = $isEnd;
             $value['checked'] = ($value['status'] == '5') ? true : false;
             $wfData = isset($wfMap[$taskId]) ? $wfMap[$taskId] : null;

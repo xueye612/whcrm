@@ -119,7 +119,7 @@
         <div class="wp-info-bar">
           <span class="wp-info-item"><i class="el-icon-user" /> 负责人：{{ data.main_user_id ? getUserName(data.main_user_id) : '-' }}</span>
           <span v-if="data.start_time" class="wp-info-item"><i class="el-icon-time" /> 开始：{{ formatDateTime(data.start_time) }}</span>
-          <span class="wp-info-item"><i class="el-icon-date" /> 截止：{{ data.stop_time ? formatDate(data.stop_time) : '-' }}</span>
+          <span class="wp-info-item"><i class="el-icon-date" /> 截止：{{ data.stop_time ? formatDateTime(data.stop_time) : '-' }}</span>
           <span class="wp-info-item"><i class="el-icon-document" /> v{{ data.workflow_version || 1 }}</span>
         </div>
 
@@ -212,6 +212,7 @@
           <el-col :xs="24" :sm="12">
             <el-form-item label="截止时间" prop="stop_time">
               <el-date-picker v-model="evaluateForm.stop_time" type="date" value-format="yyyy-MM-dd" placeholder="截止时间" style="width:100%" />
+              <div class="wp-field-hint">默认当天 17:00 截止，提前 1 小时提醒</div>
             </el-form-item>
           </el-col>
         </el-row>
@@ -428,6 +429,7 @@ export default {
       statusOrder: STATUS_ORDER,
       showEvaluate: false,
       evaluateEditorKey: 0,
+      evaluateOriginalStopTime: '',
       showAcceptance: false,
       acceptanceEditorKey: 0,
       showReturn: false,
@@ -440,10 +442,9 @@ export default {
         init_r: [{ required: true, message: '请选择风险 R', trigger: 'change' }],
         init_k: [{ required: true, message: '请选择专业确认等级 K', trigger: 'change' }],
         acceptance_criteria: [{ required: true, validator: function(rule, value, callback) {
-          var text = value ? value.replace(/<[^>]+>/g, '').replace(/&nbsp;/g, '').trim() : ''
-          if (!text) callback(new Error('请填写任务说明'))
+          if (!this.criteriaHasContent(value)) callback(new Error('请填写任务说明'))
           else callback()
-        }, trigger: 'blur' }],
+        }.bind(this), trigger: 'blur' }],
         main_user_id: [{ required: true, message: '请选择负责人', trigger: 'change' }],
         stop_time: [{ required: true, message: '请选择截止时间', trigger: 'change' }]
       },
@@ -509,6 +510,13 @@ export default {
     }
   },
   methods: {
+    criteriaHasContent(value) {
+      var html = value == null ? '' : String(value)
+      if (!html.trim()) return false
+      if (/<img\b[^>]*\bsrc\s*=\s*(?:["'][^"']+["']|[^\s>]+)/i.test(html)) return true
+      var text = html.replace(/<[^>]*>/g, '').replace(/&nbsp;|&#160;/gi, '').replace(/[\u200b\u00a0]/g, '').trim()
+      return !!text
+    },
     async fetch() {
       if (!this.taskId) return
       this.loading = true
@@ -647,6 +655,12 @@ export default {
       }
       return text.substring(0, 10)
     },
+    formDateTime(value) {
+      var timestamp = Number(value)
+      if (!timestamp || isNaN(timestamp)) return ''
+      var d = new Date(timestamp > 9999999999 ? timestamp : timestamp * 1000)
+      return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0') + ' ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0') + ':' + String(d.getSeconds()).padStart(2, '0')
+    },
     async openEvaluate() {
       // 每次打开都刷新负责人选项，避免异步列表尚未完成时只显示 ID 或无法正确回填。
       await this.loadUsers()
@@ -658,10 +672,15 @@ export default {
         init_w: this.data.init_w || 'W1',
         init_r: this.data.init_r || 'R1',
         init_k: this.data.init_k || 'K1',
-        acceptance_criteria: this.data.acceptance_criteria || '',
+        // 已保存说明优先；否则用后端默认值（任务描述/关联台账描述）初始化，允许修改；
+        // 重新打开不覆盖已保存说明（acceptance_criteria 已有值时 default 不生效）
+        acceptance_criteria: this.criteriaHasContent(this.data.acceptance_criteria)
+          ? this.data.acceptance_criteria
+          : (this.data.default_acceptance_criteria || ''),
         main_user_id: mainUserId,
         stop_time: this.formDate(this.data.stop_time)
       }
+      this.evaluateOriginalStopTime = this.formDateTime(this.data.stop_time)
       // TinyMCE 在 append-to-body 的隐藏弹窗中不能安全复用；每次打开创建新实例。
       this.evaluateEditorKey += 1
       this.showEvaluate = true
@@ -673,7 +692,12 @@ export default {
       this.$refs.evaluateFormRef.validate(function(valid) {
         if (!valid) return
         this.acting = true
-        evaluateTaskAPI(Object.assign({ task_id: Number(this.taskId), version: Number(this.data.version) }, this.evaluateForm)).then(function() {
+        var payload = Object.assign({}, this.evaluateForm)
+        // 日期控件只展示日期；未改日期时保留原有明确时分秒，避免 18:30 被意外改成默认 17:00。
+        if (this.evaluateOriginalStopTime && payload.stop_time === this.evaluateOriginalStopTime.substring(0, 10)) {
+          payload.stop_time = this.evaluateOriginalStopTime
+        }
+        evaluateTaskAPI(Object.assign({ task_id: Number(this.taskId), version: Number(this.data.version) }, payload)).then(function() {
           this.$message.success('评估完成，已进入待处理')
           this.showEvaluate = false
           this.fetch()
@@ -915,6 +939,7 @@ export default {
 .wp-test-history-dialog .el-dialog__body { padding: 16px 20px; }
 .wp-dialog-section-title { font-weight: 700; font-size: 14px; color: #1a1a2e; margin-bottom: 14px; padding-bottom: 8px; border-bottom: 2px solid #f0f0f0; }
 .wp-dialog-section-title:not(:first-child) { margin-top: 18px; }
+.wp-field-hint { font-size: 12px; color: #909399; line-height: 1.6; margin-top: 2px; }
 .wp-dialog-footer { display: flex; justify-content: flex-end; gap: 8px; }
 @media (max-width: 768px) {
   .wp-eval-dialog,

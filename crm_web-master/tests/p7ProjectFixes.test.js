@@ -54,6 +54,9 @@ check(slideView.indexOf('appear') !== -1, 'SlideView 过渡应带 appear，确�
 check(workbench.indexOf('v-for="(item, index) in taskList"') !== -1, '工作台列应直接遍历真实 taskList（而非过滤副本），保证拖拽双向绑定')
 check(workbench.indexOf('displayTaskList') === -1, '工作台不应再使用 displayTaskList 过滤副本（会断开 draggable 与 taskList 的绑定）')
 check(workbench.indexOf('v-show="showCompleted || !element.checked"') !== -1, '已完成任务应通过 v-show 隐藏（保留在数组中，避免拖拽索引错位）')
+check(workbench.indexOf(':key="element.task_id"') !== -1, '任务卡片应使用 task_id 作为稳定 key，避免跨分组移动复用错误 DOM')
+check(workbench.indexOf(':data-task-id="element.task_id"') !== -1, '拖动卡片应携带真实 task_id')
+check(workbench.indexOf(':data-section="index"') !== -1, '拖动分组应使用显式 data-section，不依赖 DOM id 字符串')
 var moveEndFn = workbench.substring(workbench.indexOf('moveEndTask(evt)'), workbench.indexOf('moveEndTask(evt)') + 600)
 check(moveEndFn.indexOf('this.taskList[fromTop]') !== -1, 'moveEndTask 应读取真实 taskList（拖拽后已被 vuedraggable 更新）')
 

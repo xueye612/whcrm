@@ -861,8 +861,8 @@ var customerReturnSection = taskController.substring(taskController.indexOf('fun
 assert.ok(customerReturnSection.indexOf('reason') !== -1, 'customerReturn 应校验 reason')
 assert.ok(customerReturnSection.indexOf('runSimpleTransition') !== -1, 'customerReturn 应通过 runSimpleTransition 传递 reason')
 
-// workflowRead 返回客户退回信息和开始时间
-var wfReadSection2 = taskController.substring(taskController.indexOf('function workflowRead'), taskController.indexOf('function workflowRead') + 6000)
+// workflowRead 返回客户退回信息和开始时间（窗口 7000：函数含评估说明默认值兜底后变长）
+var wfReadSection2 = taskController.substring(taskController.indexOf('function workflowRead'), taskController.indexOf('function workflowRead') + 7000)
 assert.ok(wfReadSection2.indexOf('last_customer_return_reason') !== -1, 'workflowRead 应返回 last_customer_return_reason')
 assert.ok(wfReadSection2.indexOf('last_customer_return_user_name') !== -1, 'workflowRead 应返回 last_customer_return_user_name')
 assert.ok(wfReadSection2.indexOf('start_time') !== -1, 'workflowRead 应返回 start_time')

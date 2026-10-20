@@ -2,8 +2,8 @@
 // +----------------------------------------------------------------------
 // | Description: 任务钉钉通知调度 HTTP 入口（宝塔「访问 URL」调度用）
 // | 复用 TaskNotifyQueue，不复制队列规则。仅以专用密钥鉴权，豁免登录会话。
-// |   process  : 单次 processDueEvents(limit=20)，每分钟访问
-// |   scan     : 单次 registerTimeoutEvents(limit=200)，每 5 分钟访问
+// |   process  : 先完成必要扫描（超期+到期前）再单次 processDueEvents(limit=20)，每分钟访问
+// |   scan     : 单次登记超期+到期前事件（limit=200），每分钟访问
 // |   baseline : 首次启用前手工访问，默认 dry-run；execute=1 写基线（受写入开关保护）
 // | 不接受调用方控制事件类型/接收人/任意执行参数；CLI 保留，URL 与 CLI 二选一调度。
 // +----------------------------------------------------------------------
@@ -33,7 +33,9 @@ class TaskNotify extends Controller
     }
 
     /**
-     * 每分钟处理到期通知事件。
+     * 每分钟处理到期通知事件。处理前先完成必要扫描（超期 + 到期前），
+     * 减少两条计划任务先后顺序带来的额外延迟；扫描仅登记窗口内/已超期任务，
+     * 幂等可重复调用。
      */
     public function process()
     {
@@ -44,17 +46,25 @@ class TaskNotify extends Controller
             return $this->respond(503, ['code' => 503, 'msg' => '通知功能未就绪', 'ready' => false]);
         }
         try {
-            $stats = (new TaskNotifyQueue())->processDueEvents(20);
+            $queue = new TaskNotifyQueue();
+            $scanTimeout = $queue->registerTimeoutEvents(200);
+            $scanBeforeDue = $queue->registerBeforeDueEvents(200);
+            $stats = $queue->processDueEvents(20);
         } catch (\Exception $e) {
             // 详细错误（脱敏后）记服务器日志，响应保持简短且不含敏感值
             Log::error('TaskNotify[process] error: ' . $this->sanitizeForLog($e));
             return $this->respond(500, ['code' => 500, 'msg' => '处理失败', 'ready' => true]);
         }
-        return $this->respond(200, ['code' => 0, 'data' => $stats, 'ready' => true]);
+        return $this->respond(200, ['code' => 0, 'data' => [
+            'scan_timeout' => $scanTimeout,
+            'scan_before_due' => $scanBeforeDue,
+            'process' => $stats
+        ], 'ready' => true]);
     }
 
     /**
-     * 每 5 分钟扫描超期任务登记超时提醒。
+     * 每分钟扫描登记两类截止提醒事件：已超期（timeout）与已进入提前一小时
+     * 窗口且尚未到期（before_due）的任务。
      */
     public function scan()
     {
@@ -65,12 +75,17 @@ class TaskNotify extends Controller
             return $this->respond(503, ['code' => 503, 'msg' => '通知功能未就绪', 'ready' => false]);
         }
         try {
-            $result = (new TaskNotifyQueue())->registerTimeoutEvents(200);
+            $queue = new TaskNotifyQueue();
+            $timeout = $queue->registerTimeoutEvents(200);
+            $beforeDue = $queue->registerBeforeDueEvents(200);
         } catch (\Exception $e) {
             Log::error('TaskNotify[scan] error: ' . $this->sanitizeForLog($e));
             return $this->respond(500, ['code' => 500, 'msg' => '处理失败', 'ready' => true]);
         }
-        return $this->respond(200, ['code' => 0, 'data' => $result, 'ready' => true]);
+        return $this->respond(200, ['code' => 0, 'data' => [
+            'timeout' => $timeout,
+            'before_due' => $beforeDue
+        ], 'ready' => true]);
     }
 
     /**

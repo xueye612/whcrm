@@ -269,7 +269,7 @@ export default {
         form_type: 'date',
         setting: []
       }, {
-        name: '结束时间',
+        name: '结束时间（选日期默认当日17:00截止）',
         field: 'stop_time',
         form_type: 'date',
         setting: []
