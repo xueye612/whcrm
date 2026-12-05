@@ -31,7 +31,6 @@ import XrUpgradeDialog from '@/components/XrUpgradeDialog'
 import CRMImport from '@/components/CRMImport'
 import { mapGetters } from 'vuex'
 import cache from '@/utils/cache'
-import { syncMobileViewport } from '@/utils/mobileViewport'
 
 
 export default {
@@ -78,7 +77,7 @@ export default {
   },
   methods: {
     toggleMobileRouteClass(route) {
-      const isMobileRoute = !!(route && route.path && route.path.startsWith('/m'))
+      const isMobileRoute = !!(route && /^\/m(?:\/|$)/i.test(route.path))
       const app = document.getElementById('app')
       if (app) {
         app.classList.toggle('is-mobile-route', isMobileRoute)
@@ -90,7 +89,6 @@ export default {
           app.style.minWidth = ''
           app.style.minHeight = ''
         }
-        this.$nextTick(() => syncMobileViewport())
       } else {
         this.setMinHeight()
       }
@@ -136,7 +134,7 @@ export default {
 
     setMinHeight() {
       this.$nextTick(() => {
-        if (this.$route && this.$route.path && this.$route.path.startsWith('/m')) {
+        if (this.$route && /^\/m(?:\/|$)/i.test(this.$route.path)) {
           return
         }
         const dpr = window.devicePixelRatio || 1
@@ -180,8 +178,8 @@ export default {
 }
 
 #app.is-mobile-login {
-  min-width: 0;
-  min-height: 0;
+  min-width: 0 !important;
+  min-height: 0 !important;
   overflow-x: hidden;
 }
 

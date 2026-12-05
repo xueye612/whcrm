@@ -591,6 +591,7 @@ export default {
   gap: 10px;
   min-width: 0;
   padding: 12px 0;
+  padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
   background: #fff;
   border-top: 1px solid #e8eaed;
 }

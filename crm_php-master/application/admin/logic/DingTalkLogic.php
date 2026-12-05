@@ -57,7 +57,8 @@ class DingTalkLogic
         $statusText = isset($extra['status_text']) ? $extra['status_text'] : $this->mapStatus($task['status'] ?? 0);
         $summary = isset($extra['summary']) ? $extra['summary'] : $event;
         $customerName = isset($extra['customer_name']) ? trim((string)$extra['customer_name']) : '';
-        $link = $this->buildTaskLink($taskId, $task['work_id'] ?? 0);
+        $link = (new NotificationPreviewLogic())->buildLink('task', $taskId)
+            ?: $this->buildTaskLink($taskId, $task['work_id'] ?? 0);
         $title = isset($extra['title']) ? $extra['title'] : ('任务通知 - ' . $event);
 
         // 定向提醒：从真实绑定字段解析钉钉身份（dingtalk_userid 绑定或 admin_user.mobile），
@@ -172,7 +173,8 @@ class DingTalkLogic
         $handlerName = (string)($ledger['handler_user_name'] ?? '-');
         $status = (string)($ledger['status'] ?? '-');
         $summary = isset($extra['summary']) ? (string)$extra['summary'] : $event;
-        $link = isset($extra['link']) ? (string)$extra['link'] : '';
+        $link = (new NotificationPreviewLogic())->buildLink('ledger', $ledger['ledger_id'] ?? 0)
+            ?: (string)($extra['link'] ?? '');
 
         $lines = [];
         $lines[] = '**' . $summary . '**';
@@ -257,7 +259,7 @@ class DingTalkLogic
         // 严格成功判定：HTTP 2xx + 非空应答 + 合法 JSON + errcode===0；
         // 网关错误(5xx/4xx)、空应答、HTML 错误页、非法 JSON、业务错误码均进入失败路径供队列重试
         if ($httpCode < 200 || $httpCode >= 300) {
-            Log::write('DingTalk notify http error: code=' . $httpCode . ' body=' . mb_substr((string)$response, 0, 200, 'UTF-8'));
+            Log::write('DingTalk notify http error: code=' . $httpCode);
             return false;
         }
         if (trim((string)$response) === '') {
@@ -266,11 +268,11 @@ class DingTalkLogic
         }
         $data = json_decode((string)$response, true);
         if (!is_array($data) || !array_key_exists('errcode', $data)) {
-            Log::write('DingTalk notify invalid response: ' . mb_substr((string)$response, 0, 200, 'UTF-8'));
+            Log::write('DingTalk notify invalid response');
             return false;
         }
         if ((int)$data['errcode'] !== 0) {
-            Log::write('DingTalk notify rejected: ' . $response);
+            Log::write('DingTalk notify rejected: errcode=' . (int)$data['errcode']);
             return false;
         }
         return true;

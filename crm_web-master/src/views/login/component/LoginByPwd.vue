@@ -6,8 +6,9 @@
           ref="username"
           v-model.trim="form.username"
           :class="{error: !validateRes.username}"
+          :autofocus="!mobile"
           placeholder="请输入用户名"
-          autofocus
+          autocomplete="username"
           type="text"
           @focus="focusKey = 'username'"
           @blur="checkFromItem('username', form.username)"
@@ -28,6 +29,7 @@
           :maxlength="20"
           :class="{error: !validateRes.password}"
           placeholder="请输入密码"
+          autocomplete="current-password"
           type="password"
           @focus="focusKey = 'password'"
           @keyup.enter.native="debouncedHandleLogin"
@@ -82,6 +84,9 @@ import { resolvePostLoginPath } from '@/utils/mobileClient'
 export default {
   name: 'LoginByPwd',
   mixins: [Mixins],
+  props: {
+    mobile: Boolean
+  },
   data() {
     const pwdReg = /^(?=.*[a-zA-Z])(?=.*\d).{6,20}$/
     return {
@@ -114,9 +119,9 @@ export default {
     }
   },
   mounted() {
-    this.$nextTick(() => {
-      this.$refs.username.focus()
-    })
+    if (!this.mobile) {
+      this.$nextTick(() => this.$refs.username.focus())
+    }
   },
   created() {
     // this.getInit()
@@ -161,7 +166,7 @@ export default {
             const path = resolvePostLoginPath(this.redirect, auth)
             this.$router.push({ path })
           }).catch(() => {
-            this.$router.push({ path: this.redirect || '/' })
+            this.$router.push({ path: resolvePostLoginPath(this.redirect) })
           })
         })
         .catch(() => {})
@@ -220,6 +225,16 @@ export default {
     //   line-height: 50px;
     //   padding: 0 5px;
     // }
+  }
+}
+
+.login-wrapper--mobile .login-by-pwd {
+  .login-from,
+  .cell,
+  .error-info,
+  .control {
+    padding-left: 20px;
+    padding-right: 20px;
   }
 }
 

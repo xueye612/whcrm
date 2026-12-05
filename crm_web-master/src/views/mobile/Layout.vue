@@ -1,15 +1,13 @@
 <template>
   <div
-    :class="{
-      'mobile-layout--form': isQuickPage,
-      'mobile-layout--with-tabbar': showTabbar
-    }"
+    :class="{ 'mobile-layout--form': isQuickPage }"
     class="mobile-layout">
     <div class="mobile-layout__inner">
       <header class="mobile-layout__header">
         <button
           v-if="showBack"
           type="button"
+          aria-label="返回"
           class="mobile-layout__back"
           @click="goBack">‹</button>
         <div class="mobile-layout__title">{{ pageTitle }}</div>
@@ -18,38 +16,77 @@
           class="mobile-layout__action"
           to="/m/ledger/quick">记一条</router-link>
       </header>
-      <main class="mobile-layout__body">
-        <router-view />
+      <main ref="body" class="mobile-layout__body">
+        <keep-alive include="MobileTaskList">
+          <router-view />
+        </keep-alive>
       </main>
-      <nav v-if="showTabbar" class="mobile-layout__tabbar">
-        <router-link to="/m/ledger" class="mobile-layout__tab" active-class="is-active">台账</router-link>
-        <router-link to="/m/ledger/quick" class="mobile-layout__tab mobile-layout__tab--primary" active-class="is-active">录入</router-link>
-        <router-link to="/crm/ledger?desktop=1" class="mobile-layout__tab">桌面版</router-link>
+      <nav v-if="showTabbar" class="mobile-layout__tabbar" aria-label="移动导航">
+        <router-link v-if="canReadLedger" to="/m/ledger" class="mobile-layout__tab" active-class="is-active">台账</router-link>
+        <router-link v-if="canReadTasks" to="/m/task" class="mobile-layout__tab" active-class="is-active">任务</router-link>
+        <router-link v-if="canSaveLedger" to="/m/ledger/quick" class="mobile-layout__tab mobile-layout__tab--primary" active-class="is-active">录入</router-link>
+        <router-link v-if="desktopPath" :to="desktopPath" class="mobile-layout__tab">桌面版</router-link>
       </nav>
     </div>
   </div>
 </template>
 
 <script>
+import { mapGetters } from 'vuex'
+import { hasLedgerIndexAuth, hasLedgerSaveAuth, hasTaskAuth } from '@/utils/mobileClient'
 import { bindMobileViewport } from '@/utils/mobileViewport'
 
 export default {
   name: 'MobileLayout',
+  data() {
+    return { canReturnToList: false }
+  },
   computed: {
+    ...mapGetters(['allAuth']),
+    canReadLedger() {
+      return hasLedgerIndexAuth(this.allAuth)
+    },
+    canSaveLedger() {
+      return hasLedgerSaveAuth(this.allAuth)
+    },
+    canReadTasks() {
+      return hasTaskAuth(this.allAuth)
+    },
+    isTaskPage() {
+      return ['mobile-task-list', 'mobile-task-detail'].includes(this.$route.name)
+    },
     pageTitle() {
-      return (this.$route.meta && this.$route.meta.title) || '移动台账'
+      return (this.$route.meta && this.$route.meta.title) || '移动工作台'
     },
     showBack() {
-      return this.$route.name !== 'mobile-ledger-list'
+      return ['mobile-task-detail', 'mobile-ledger-detail'].includes(this.$route.name) ||
+        (this.isQuickPage && (this.canReadLedger || this.canReadTasks))
     },
     showQuickLink() {
-      return this.$route.name === 'mobile-ledger-list'
+      return this.$route.name === 'mobile-ledger-list' && this.canSaveLedger
     },
     isQuickPage() {
       return this.$route.name === 'mobile-ledger-quick'
     },
     showTabbar() {
       return !this.isQuickPage
+    },
+    desktopPath() {
+      if (this.isTaskPage || (!this.canReadLedger && this.canReadTasks)) {
+        const query = { desktop: '1' }
+        if (this.$route.name === 'mobile-task-detail') query.task_id = this.$route.params.id
+        return { path: '/project/workbench', query }
+      }
+      return this.canReadLedger ? '/crm/ledger?desktop=1' : ''
+    }
+  },
+  watch: {
+    $route(to, from) {
+      if (to.path === from.path) return
+      this.canReturnToList = from.name === 'mobile-ledger-list' ||
+        from.name === 'mobile-task-list' ||
+        (to.name === 'mobile-task-detail' && from.name === 'mobile-ledger-detail')
+      this.$refs.body.scrollTop = 0
     }
   },
   mounted() {
@@ -63,11 +100,12 @@ export default {
   },
   methods: {
     goBack() {
-      if (window.history.length > 1) {
+      if (this.canReturnToList) {
         this.$router.back()
-      } else {
-        this.$router.replace('/m/ledger')
+        return
       }
+      const path = this.isTaskPage || !this.canReadLedger ? '/m/task' : '/m/ledger'
+      this.$router.replace(path)
     }
   }
 }
@@ -77,8 +115,8 @@ export default {
 .mobile-layout {
   position: fixed;
   z-index: 1;
-  top: 0;
-  left: 0;
+  top: var(--mvy, 0px);
+  left: var(--mvx, 0px);
   width: 100%;
   max-width: var(--mvw, 100%);
   height: var(--mvh, 100%);
@@ -96,8 +134,8 @@ export default {
   box-sizing: border-box;
   height: 100%;
   min-width: 0;
-  margin-left: 12px;
-  margin-right: 12px;
+  margin-left: max(12px, env(safe-area-inset-left, 0px));
+  margin-right: max(12px, env(safe-area-inset-right, 0px));
   overflow: hidden;
 }
 
@@ -157,10 +195,6 @@ export default {
   touch-action: pan-y;
 }
 
-.mobile-layout--with-tabbar .mobile-layout__body {
-  padding-bottom: calc(16px + 48px + env(safe-area-inset-bottom, 0px));
-}
-
 .mobile-layout--form .mobile-layout__body {
   display: flex;
   flex-direction: column;
@@ -170,10 +204,7 @@ export default {
 }
 
 .mobile-layout__tabbar {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
+  flex: 0 0 auto;
   z-index: 30;
   display: flex;
   align-items: stretch;
@@ -207,5 +238,10 @@ export default {
 
 .mobile-layout__tab--primary {
   color: #409eff;
+}
+
+.mobile-layout.is-short-viewport .mobile-layout__body {
+  display: block;
+  overflow-y: auto;
 }
 </style>

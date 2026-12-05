@@ -28,11 +28,8 @@
           </div>
 
           <component
-            :is="activeCom"/>
-
-          <div v-if="isMobileClient" class="mobile-login-tip">
-            已识别为移动设备，登录后将进入移动台账；如需桌面功能，可在移动台账底部进入「桌面版」。
-          </div>
+            :is="activeCom"
+            :mobile="isMobileClient"/>
 
           <div v-if="!isMobileClient" class="use-tip">
             <div>
@@ -65,6 +62,7 @@
 <script>
 import LoginByPwd from './component/LoginByPwd'
 import { isMobileClient } from '@/utils/mobileClient'
+import { bindMobileViewport } from '@/utils/mobileViewport'
 
 export default {
   name: 'Login',
@@ -86,7 +84,11 @@ export default {
       window.addEventListener('resize', this.syncMobileLoginClass)
     }
   },
+  mounted() {
+    this.unbindViewport = bindMobileViewport(this.$el, () => this.isMobileClient)
+  },
   beforeDestroy() {
+    this.unbindViewport()
     if (typeof window !== 'undefined') {
       window.removeEventListener('resize', this.syncMobileLoginClass)
     }
@@ -123,10 +125,22 @@ export default {
   overflow: auto;
 
   &.login-wrapper--mobile {
+    position: fixed;
+    top: var(--mvy, 0px);
+    left: var(--mvx, 0px);
+    max-width: var(--mvw, 100%);
+    height: var(--mvh, 100%);
+    padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+    overflow-y: auto;
+    overflow-x: hidden;
+    scroll-padding: 12px 0;
+
     .container {
+      flex: 0 0 auto;
       margin-top: 0;
       padding: 12px;
       align-items: stretch;
+      overflow: visible;
     }
 
     .left {
@@ -142,24 +156,13 @@ export default {
 
     .login-main-content {
       height: auto;
-      min-height: 420px;
       padding-bottom: 16px;
     }
 
     .top-nav {
+      flex-shrink: 0;
       padding: 16px 12px 0;
     }
-  }
-
-  .mobile-login-tip {
-    margin: 0 24px 12px;
-    padding: 10px 12px;
-    font-size: 13px;
-    line-height: 1.5;
-    color: #606266;
-    background: #ecf5ff;
-    border: 1px solid #d9ecff;
-    border-radius: 6px;
   }
 
   .top-nav {

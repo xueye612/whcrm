@@ -139,6 +139,7 @@ export default {
       fieldList: [],
       fieldForm: {},
       fieldRules: {},
+      moneyFromProducts: false,
       extForm: {
         dealer_customer_id: ''
       },
@@ -250,6 +251,7 @@ export default {
           this.fieldList = fieldList
           this.fieldForm = fieldForm
           this.fieldRules = fieldRules
+          this.moneyFromProducts = false
 
           // 编辑模式：必须读取正式详情恢复扩展字段和经销商名称，
           // 不能只依赖 action.data（可能为缓存或简化结构）
@@ -299,6 +301,9 @@ export default {
       crmForm.validate(valid => {
         if (valid) {
           const params = this.getSubmiteParams(this.baseFields, this.fieldForm)
+          if (this.moneyFromProducts) {
+            delete params.money
+          }
           if (this.action.type === 'update') {
             params.id = this.action.id
           }
@@ -391,6 +396,9 @@ export default {
      * change
      */
     formChange(field, index, value, valueList) {
+      if (field.field === 'money') {
+        this.moneyFromProducts = false
+      }
       if ([
         'select',
         'checkbox'
@@ -424,7 +432,17 @@ export default {
           }
         }
       } else if (field.form_type === 'product') {
-        this.fieldForm.money = data.value.total_price || ''
+        const canEditMoney = this.fieldList.some(fields =>
+          fields.some(item => item.field === 'money' && item.show && !item.disabled)
+        )
+        if (canEditMoney &&
+            (this.moneyFromProducts || isEmpty(this.fieldForm.money))) {
+          const { product, total_price: totalPrice } = data.value || {}
+          const hasTotal = Array.isArray(product) && product.length > 0 &&
+            !isEmpty(totalPrice) && Number.isFinite(Number(totalPrice)) && Number(totalPrice) >= 0
+          this.$set(this.fieldForm, 'money', hasTotal ? Number(totalPrice) : undefined)
+          this.moneyFromProducts = hasTotal
+        }
       }
       this.$set(this.fieldForm, field.field, data.value)
       this.$refs.crmForm.validateField(field.field)

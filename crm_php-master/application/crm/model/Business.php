@@ -473,6 +473,32 @@ class Business extends Common
         return $row;
     }
 
+    private function resolveMoney($param, $fallback)
+    {
+        $money = $param['money'] ?? null;
+        if ($money !== null && (!is_string($money) || trim($money) !== '')) {
+            return $money;
+        }
+
+        $totalPrice = $param['total_price'] ?? null;
+        if (is_array($param['product'] ?? null) && !empty($param['product'])
+            && is_numeric($totalPrice) && is_finite((float)$totalPrice) && $totalPrice >= 0) {
+            return $totalPrice;
+        }
+
+        return $fallback;
+    }
+
+    private function bindMoneyForSave($param)
+    {
+        if (isset($param['money']) && is_scalar($param['money'])) {
+            // ThinkPHP otherwise binds DECIMAL columns as integers.
+            $this->getQuery()->bind('business_money', (string)$param['money'], \PDO::PARAM_STR);
+            $param['money'] = ':business_money';
+        }
+        return $param;
+    }
+
     public function createData($param)
     {
         $param['dealer_customer_id'] = (int)($param['dealer_customer_id'] ?? 0);
@@ -514,6 +540,7 @@ class Business extends Common
 
         $fieldModel = new \app\admin\model\Field();
         $productModel = new \app\crm\model\Product();
+        $param['money'] = $this->resolveMoney($param, '0.00');
         // 数据验证
         $validateResult = $this->fieldDataValidate($param, $this->name, $param['create_user_id']);
         if (!empty($validateResult)) {
@@ -614,21 +641,26 @@ class Business extends Common
         # 设置今日需联系商机
         if (!empty($param['next_time']) && $param['next_time'] >= strtotime(date('Y-m-d 00:00:00'))) $param['is_dealt'] = 0;
 
-        $param['money'] = $param['money'] ?: '0.00';
-        $param['discount_rate'] = $param['discount_rate'] ?: '0.00';
-        if ($this->data($param)->allowField(true)->save()) {
-            updateActionLog($param['create_user_id'], 'crm_business', $this->business_id, '', '', '创建了商机');
-            RecordActionLog($param['create_user_id'],'crm_business','save',$param['name'],'','','新增了商机'.$param['name']);
-            $business_id = $this->business_id;
-            $data['business_id'] = $business_id;
-            if ($param['product']) {
-                //产品数据处理
-                $resProduct = $productModel->createObject('crm_business', $param, $business_id);
-                if ($resProduct == false) {
-                    $this->error = '产品添加失败';
-                    return false;
+        $param['discount_rate'] = ($param['discount_rate'] ?? null) ?: '0.00';
+        $param['total_price'] = ($param['total_price'] ?? null) ?: '0.00';
+        try {
+            $business_id = Db::transaction(function () use ($param, $productModel) {
+                if (!$this->data($this->bindMoneyForSave($param))->allowField(true)->save()) {
+                    throw new \DomainException('添加失败');
                 }
-            }
+                if (!empty($param['product']) && !$productModel->createObject('crm_business', $param, $this->business_id)) {
+                    throw new \DomainException('产品添加失败');
+                }
+                return $this->business_id;
+            });
+        } catch (\DomainException $e) {
+            $this->error = $e->getMessage();
+            return false;
+        }
+        if ($business_id) {
+            updateActionLog($param['create_user_id'], 'crm_business', $business_id, '', '', '创建了商机');
+            RecordActionLog($param['create_user_id'],'crm_business','save',$param['name'],'','','新增了商机'.$param['name']);
+            $data['business_id'] = $business_id;
             //添加商机日志
             $data_log['business_id'] = $business_id;
             $data_log['is_end'] = 0;
@@ -669,9 +701,6 @@ class Business extends Common
      */
     public function updateDataById($param, $business_id = '')
     {
-        $param['dealer_customer_id'] = (int)($param['dealer_customer_id'] ?? 0);
-        $param['signing_method'] = $param['dealer_customer_id'] > 0 ? 'dealer_signed' : 'company_direct';
-        $param['business_category'] = $param['dealer_customer_id'] > 0 ? 'agent' : 'direct';
         // 商机扩展表数据
         $businessData = [];
 
@@ -681,24 +710,39 @@ class Business extends Common
             $this->error = '数据不存在或已删除';
             return false;
         }
+        $param['dealer_customer_id'] = (int)($param['dealer_customer_id'] ?? $dataInfo['dealer_customer_id'] ?? 0);
+        $param['signing_method'] = $param['dealer_customer_id'] > 0 ? 'dealer_signed' : 'company_direct';
+        $param['business_category'] = $param['dealer_customer_id'] > 0 ? 'agent' : 'direct';
         $param['business_id'] = $business_id;
         //过滤不能修改的字段
-        $unUpdateField = ['create_user_id', 'is_deleted', 'delete_time'];
+        $unUpdateField = ['create_user_id', 'is_deleted', 'delete_time', 'is_end'];
         foreach ($unUpdateField as $v) {
             unset($param[$v]);
         }
 
         $fieldModel = new \app\admin\model\Field();
 
+        $money = $this->resolveMoney($param, null);
+        if ($money === null) {
+            unset($param['money']);
+        } else {
+            $param['money'] = $money;
+        }
+
         // 数据验证
-        $validateResult = $this->fieldDataValidate($param, $this->name, $param['user_id'], $param['business_id']);
+        $validateResult = $this->fieldDataValidate(
+            $param + ['money' => $dataInfo['money']],
+            $this->name,
+            $param['user_id'],
+            $param['business_id']
+        );
         if (!empty($validateResult)) {
             $this->error = $validateResult;
             return false;
         }
 
         // 业务类别与状态组、客户类型、签约方式、经销商重复校验（update 同样校验）
-        if (!$this->validateBusinessCategoryRules($param)) {
+        if (!$this->validateBusinessCategoryRules($param + ['customer_id' => $dataInfo['customer_id']])) {
             return false;
         }
 
@@ -707,44 +751,32 @@ class Business extends Common
         // 找不到对应阶段则拒绝修改，不得静默重置。
         $oldTypeId = (int)($dataInfo['type_id'] ?? 0);
         $submittedTypeId = (int)($param['type_id'] ?? 0);
+        unset($param['status_id']);
         if ($submittedTypeId > 0 && $submittedTypeId !== $oldTypeId) {
             // 校验新商机组可用
             if (!$this->isTypeIdUsable($submittedTypeId, $param['user_id'])) {
                 $this->error = '所选商机组不存在、已停用或无权使用';
                 return false;
             }
-            // 按原阶段 order_id 映射新组阶段；终态阶段(1/2/3)为共享，保持不变
-            $oldStatusId = (int)($dataInfo['status_id'] ?? 0);
-            $newStatusId = 0;
-            if (!in_array($oldStatusId, [1, 2, 3], true)) {
-                $oldStatus = db('crm_business_status')->where(['status_id' => $oldStatusId])->find();
+            // 按原阶段 order_id 映射新组阶段；已结束的商机保留终态及其阶段。
+            if ((int)$dataInfo['is_end'] === 0) {
+                $oldStatus = db('crm_business_status')->where(['status_id' => $dataInfo['status_id']])->find();
+                $newStatus = null;
                 if ($oldStatus) {
                     $newStatus = db('crm_business_status')
                         ->where(['type_id' => $submittedTypeId, 'order_id' => $oldStatus['order_id']])
                         ->find();
-                    if ($newStatus) {
-                        $newStatusId = (int)$newStatus['status_id'];
-                    }
                 }
-            } else {
-                $newStatusId = $oldStatusId;
-            }
-            if (!$newStatusId) {
-                $this->error = '所选商机组中找不到与当前阶段对应的阶段（order_id=' . ($oldStatus['order_id'] ?? 0) . '），无法切换商机组';
-                return false;
+                if (!$newStatus) {
+                    $this->error = '所选商机组中找不到与当前阶段对应的阶段（order_id=' . ($oldStatus['order_id'] ?? 0) . '），无法切换商机组';
+                    return false;
+                }
+                $param['status_id'] = (int)$newStatus['status_id'];
             }
             $param['type_id'] = $submittedTypeId;
-            $param['status_id'] = $newStatusId;
         } else {
             // 商机组未变：阶段不得通过普通编辑表单直接修改，必须走"推进商机"接口
-            // 保留原 type_id 和 status_id，忽略前端可能提交的 status_id
-            $param['type_id'] = $oldTypeId;
-            $param['status_id'] = (int)($dataInfo['status_id'] ?? 0);
-        }
-
-        # 商机金额小数处理
-        if (!empty($param['money']) && is_numeric($param['money']) && strpos($param['money'], ".") === false) {
-            $param['money'] .= '.00';
+            unset($param['type_id']);
         }
 
         // 处理部门、员工、附件、多选类型字段
@@ -832,35 +864,49 @@ class Business extends Common
         # 设置今日需联系商机
         if (!empty($param['next_time']) && $param['next_time'] >= strtotime(date('Y-m-d 00:00:00'))) $param['is_dealt'] = 0;
 
-        $param['money'] = $param['money'] ?: '0.00';
-        $param['discount_rate'] = $param['discount_rate'] ?: '0.00';
-        //商机状态改变
-        $statusInfo = db('crm_business_status')->where(['status_id' => $param['status_id']])->find();
-        if ($statusInfo['type_id']) {
-            $param['is_end'] = 0;
+        $updateProducts = is_array($param['product'] ?? null);
+        if (!$updateProducts) {
+            unset($param['discount_rate'], $param['total_price']);
+        } elseif (!$param['product']) {
+            $param['discount_rate'] = '0.00';
+            $param['total_price'] = '0.00';
         } else {
-            $param['is_end'] = $param['status_id'];
+            $param['discount_rate'] = ($param['discount_rate'] ?? null) ?: '0.00';
+            $param['total_price'] = ($param['total_price'] ?? null) ?: '0.00';
         }
-        if ($this->update($param, ['business_id' => $business_id], true)) {
-            $data['business_id'] = $business_id;
-            //产品数据处理
-            $resProduct = $productModel->createObject('crm_business', $param, $business_id);
-            //修改记录
-            updateActionLog($param['user_id'], 'crm_business', $business_id, $dataInfo, $param);
-            RecordActionLog($param['user_id'], 'crm_business', 'update',$dataInfo['name'], $dataInfo, $param);
-            // 添加商机扩展数据
-            db('crm_business_data')->where('business_id', $business_id)->delete();
-            array_walk($businessData, function (&$val) use ($business_id) {
-                $val['business_id'] = $business_id;
+        try {
+            Db::transaction(function () use ($param, $dataInfo, $business_id, $productModel, $updateProducts) {
+                if (isset($param['type_id'])) {
+                    $current = db('crm_business')->where('business_id', $business_id)->lock(true)->find();
+                    if (!$current || $current['type_id'] != $dataInfo['type_id']
+                        || $current['status_id'] != $dataInfo['status_id'] || $current['is_end'] != $dataInfo['is_end']) {
+                        throw new \DomainException('商机阶段已变更，请刷新后重试');
+                    }
+                }
+                $business = new static();
+                $queryData = $business->bindMoneyForSave($param);
+                if ($business->allowField(true)->save($queryData, ['business_id' => $business_id]) === false) {
+                    throw new \DomainException('编辑失败');
+                }
+                if ($updateProducts && !$productModel->createObject('crm_business', $param, $business_id)) {
+                    throw new \DomainException('产品更新失败');
+                }
             });
-            db('crm_business_data')->insertAll($businessData);
-
-            return $data;
-        } else {
-            $this->rollback();
-            $this->error = '编辑失败';
+        } catch (\DomainException $e) {
+            $this->error = $e->getMessage();
             return false;
         }
+        //修改记录
+        updateActionLog($param['user_id'], 'crm_business', $business_id, $dataInfo, $param);
+        RecordActionLog($param['user_id'], 'crm_business', 'update',$dataInfo['name'], $dataInfo, $param);
+        // 添加商机扩展数据
+        db('crm_business_data')->where('business_id', $business_id)->delete();
+        array_walk($businessData, function (&$val) use ($business_id) {
+            $val['business_id'] = $business_id;
+        });
+        db('crm_business_data')->insertAll($businessData);
+
+        return ['business_id' => $business_id];
     }
 
     /**

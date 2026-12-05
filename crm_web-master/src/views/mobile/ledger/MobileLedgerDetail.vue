@@ -9,6 +9,10 @@
             class="detail-card__status">{{ detail.status }}</span>
         </div>
         <button type="button" class="detail-share-button" @click="copyCurrentLedgerLink">复制链接</button>
+        <router-link
+          v-if="canReadTasks && Number(detail.task_id) > 0"
+          :to="{ name: 'mobile-task-detail', params: { id: detail.task_id } }"
+          class="detail-share-button">查看关联任务</router-link>
         <div class="detail-row"><span>客户</span><span>{{ detail.customer_name || '-' }}</span></div>
         <div class="detail-row"><span>合同</span><span>{{ detail.contract_name || detail.contract_num || '-' }}</span></div>
         <div class="detail-row"><span>处理人</span><span>{{ detail.handler_user_name || '-' }}</span></div>
@@ -103,6 +107,7 @@ import {
 } from '@/utils/ledgerFormat'
 import { isCompletedLedgerStatus, isClosedLedgerStatus } from '@/utils/ledgerCompletion'
 import { copyLedgerShareLink } from '@/utils/ledgerLink'
+import { hasTaskAuth } from '@/utils/mobileClient'
 
 export default {
   name: 'MobileLedgerDetail',
@@ -124,6 +129,9 @@ export default {
   },
   computed: {
     ...mapGetters(['allAuth']),
+    canReadTasks() {
+      return hasTaskAuth(this.allAuth)
+    },
     ledgerId() {
       return this.$route.params.id
     },
@@ -268,6 +276,9 @@ export default {
 }
 
 .detail-share-button {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
   width: 100%;
   height: 34px;
   margin: 4px 0 10px;

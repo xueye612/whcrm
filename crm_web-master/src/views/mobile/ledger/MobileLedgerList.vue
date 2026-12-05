@@ -66,9 +66,16 @@
             {{ item.status }}
           </span>
           <span v-if="isStale(item)" class="ledger-card__stale">久未处理</span>
-          <span v-if="Number(item.task_id) > 0" class="ledger-card__task-flag" @click.stop="openDetail(item)">
-            <i class="el-icon-connection" />已转任务
-          </span>
+          <template v-if="Number(item.task_id) > 0">
+            <router-link
+              v-if="canReadTasks"
+              :to="{ name: 'mobile-task-detail', params: { id: item.task_id } }"
+              class="ledger-card__task-flag"
+              @click.native.stop>
+              <i class="el-icon-connection" />查看任务
+            </router-link>
+            <span v-else class="ledger-card__task-flag"><i class="el-icon-connection" />已转任务</span>
+          </template>
         </div>
         <!-- 主体：标题 + 摘要 -->
         <div class="ledger-card__title">{{ item.title || '未命名' }}</div>
@@ -186,6 +193,8 @@
 </template>
 
 <script>
+import { mapGetters } from 'vuex'
+import { hasTaskAuth } from '@/utils/mobileClient'
 import { ledgerIndexAPI, ledgerCustomerListAPI } from '@/api/ledger/ledger'
 import { userListAPI } from '@/api/common'
 import { ledgerCategoryListAPI } from '@/api/admin/other'
@@ -234,6 +243,10 @@ export default {
     }
   },
   computed: {
+    ...mapGetters(['allAuth']),
+    canReadTasks() {
+      return hasTaskAuth(this.allAuth)
+    },
     advancedFilterCount() {
       var f = this.filters
       var c = 0
@@ -255,10 +268,11 @@ export default {
     this.searchCustomers('')
   },
   mounted() {
-    window.addEventListener('scroll', this.onScroll, { passive: true })
+    this.scrollBody = this.$el.closest('.mobile-layout__body')
+    if (this.scrollBody) this.scrollBody.addEventListener('scroll', this.onScroll, { passive: true })
   },
   beforeDestroy() {
-    window.removeEventListener('scroll', this.onScroll)
+    if (this.scrollBody) this.scrollBody.removeEventListener('scroll', this.onScroll)
   },
   methods: {
     formatLedgerDate,
@@ -269,10 +283,10 @@ export default {
       return type ? `status-badge--${type}` : 'status-badge--default'
     },
     onScroll() {
-      this.showBackTop = window.pageYOffset > 400
+      this.showBackTop = this.scrollBody.scrollTop > 400
     },
     backToTop() {
-      window.scrollTo({ top: 0, behavior: 'smooth' })
+      this.scrollBody.scrollTop = 0
     },
     /** 问题描述摘要：清洗 HTML，最多两行由 CSS 控制 */
     summaryText(item) {

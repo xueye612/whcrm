@@ -3,14 +3,15 @@ const path = require('path')
 const vm = require('vm')
 const babel = require('babel-core')
 
-function loadModule(filePath) {
+function loadModule(filePath, globals = {}) {
   const transformed = babel.transformFileSync(filePath, {
     presets: ['env']
   }).code
   const sandbox = {
     exports: {},
     module: { exports: {} },
-    require
+    require,
+    ...globals
   }
   vm.runInNewContext(transformed, sandbox, { filename: filePath })
   return sandbox.exports
@@ -40,6 +41,32 @@ assert.strictEqual(typeof mobileClient.resolvePostLoginPath, 'function')
 assert.strictEqual(mobileClient.resolvePostLoginPath('/crm/customer', {}), '/crm/customer')
 assert.strictEqual(mobileClient.hasLedgerIndexAuth({ ledger: { ledger: { index: true } } }), true)
 assert.strictEqual(mobileClient.resolvePostLoginPath('', {}), '/')
+const mobile = loadModule(path.resolve(__dirname, '../src/utils/mobileClient.js'), {
+  window: { innerWidth: 844 },
+  navigator: { userAgent: 'Mozilla/5.0 (iPhone)' }
+})
+const taskOnly = { project: { work: { index: true } } }
+const ledgerOnly = { ledger: { ledger: { index: true } } }
+assert.strictEqual(mobile.resolvePostLoginPath('', taskOnly), '/m/task')
+assert.strictEqual(mobile.resolvePostLoginPath('', ledgerOnly), '/m/ledger')
+assert.strictEqual(mobile.resolvePostLoginPath('', { ...taskOnly, ...ledgerOnly }), '/m/ledger')
+assert.strictEqual(mobile.resolvePostLoginPath('', { ledger: { ledger: { save: true } } }), '/m/ledger/quick')
+assert.strictEqual(mobileClient.resolveDefaultHomePath('/project/workbench', taskOnly), '/project/workbench')
+const taskLink = '/project/workbench?task_id=27&desktop=1'
+assert.strictEqual(mobile.resolvePostLoginPath(taskLink, taskOnly), taskLink)
+for (const redirect of [
+  '//example.test',
+  'https://example.test',
+  '/\\example.test',
+  '/%2Fexample.test',
+  '/%5cexample.test',
+  '/%0a/project',
+  '/login?redirect=/m/task',
+  '/notice/preview?token=opaque',
+  '/project/../notice/preview'
+]) {
+  assert.strictEqual(mobile.resolvePostLoginPath(redirect, taskOnly), '/m/task', redirect)
+}
 
 const ledgerLink = loadModule(path.resolve(__dirname, '../src/utils/ledgerLink.js'))
 assert.strictEqual(ledgerLink.buildLedgerRedirectPath(12), '/ledger/redirect/12')

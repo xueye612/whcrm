@@ -30,46 +30,6 @@
       overflow: hidden;
     }
   </style>
-  <script>
-    (function () {
-      var path = (location.hash || '').replace(/^#/, '') || location.pathname || ''
-      if (path.indexOf('/m') !== 0) return
-
-      document.documentElement.classList.add('is-mobile-route')
-      document.body.classList.add('is-mobile-route')
-
-      function syncMobileViewport() {
-        var w = Math.round(window.innerWidth)
-        var h = Math.round(window.innerHeight)
-        if (window.visualViewport && window.visualViewport.width > 0) {
-          w = Math.round(window.visualViewport.width)
-          h = Math.round(window.visualViewport.height)
-        }
-        var cssW = w + 'px'
-        var cssH = h + 'px'
-        document.documentElement.style.setProperty('--mvw', cssW)
-        document.documentElement.style.setProperty('--mvh', cssH)
-        document.documentElement.style.width = '100%'
-        document.documentElement.style.maxWidth = cssW
-        document.documentElement.style.overflowX = 'hidden'
-        document.body.style.width = '100%'
-        document.body.style.maxWidth = cssW
-        document.body.style.overflowX = 'hidden'
-        document.body.style.margin = '0'
-        var app = document.getElementById('app')
-        if (app) {
-          app.style.minWidth = '0'
-          app.style.width = '100%'
-          app.style.maxWidth = cssW
-          app.style.overflow = 'hidden'
-        }
-      }
-
-      syncMobileViewport()
-      window.addEventListener('resize', syncMobileViewport)
-      window.addEventListener('orientationchange', syncMobileViewport)
-    })()
-  </script>
   <script src="./static/client.js"></script>
 </head>
 <body>

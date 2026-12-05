@@ -25,6 +25,7 @@ return [
 
     // 升级公告
     'admin/adminUser/readNotice' => ['admin/index/readNotice', ['method' => 'POST']],
+    'admin/notificationPreview/read' => ['admin/notification_preview/read', ['method' => 'POST', 'complete_match' => true]],
 
     //子部门列表
     'admin/structures/subIndex' => ['admin/structures/subIndex', ['method' => 'POST']],

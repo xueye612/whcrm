@@ -8,6 +8,7 @@ import {
 import {
   getAuth
 } from '@/utils/auth' // 验权
+import { hasTaskAuth, isMobileClient } from '@/utils/mobileClient'
 
 let loadAsyncRouter = false
 const whiteList = ['/login', '/welcome'] // 不重定向白名单
@@ -17,6 +18,10 @@ router.beforeEach((to, from, next) => {
     return
   }
   NProgress.start()
+  if (to.name === 'notification-preview') {
+    next()
+    return
+  }
   /** 请求头包含授权信息 并且 页面必须授权 直接进入 */
   if (getAuth()) {
     if (whiteList.includes(to.path)) {
@@ -69,6 +74,17 @@ router.beforeEach((to, from, next) => {
           })
         }
       } else {
+        const canViewTasks = hasTaskAuth(store.getters.allAuth)
+        if ((to.name === 'mobile-task-list' || to.name === 'mobile-task-detail') && !canViewTasks) {
+          next({ path: '/404', replace: true })
+          return
+        }
+        const taskId = to.query.task_id
+        if (canViewTasks && to.path === '/project/workbench' && to.query.desktop !== '1' &&
+            typeof taskId === 'string' && /^[1-9]\d*$/.test(taskId) && isMobileClient()) {
+          next({ name: 'mobile-task-detail', params: { id: taskId }, replace: true })
+          return
+        }
         next()
       }
     }
@@ -76,7 +92,7 @@ router.beforeEach((to, from, next) => {
     if (whiteList.indexOf(to.path) !== -1) {
       next()
     } else {
-      next(`/login`) // 否则全部重定向到登录页
+      next({ path: '/login', query: { redirect: to.redirectedFrom || to.fullPath }})
       NProgress.done()
     }
   }

@@ -43,6 +43,12 @@ export const constantRouterMap = [
     hidden: true
   },
   {
+    path: '/notice/preview',
+    name: 'notification-preview',
+    component: () => import('@/views/notice/NotificationPreview'),
+    hidden: true
+  },
+  {
     path: '/ledger/redirect/:id?',
     name: 'ledger-device-redirect',
     component: () => import('@/views/ledger/DeviceLedgerRedirect'),

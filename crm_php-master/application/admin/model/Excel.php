@@ -270,7 +270,7 @@ class Excel extends Common
         if ($types == 'admin_user') {
             $content ="注意事项：\n1、表头标“*”的红色字体为必填项\n2、手机号：目前只支持中国大陆的11位手机号码；且手机号不允许重复\n3、登录密码：密码由6-20位字母、数字组成\n4、部门：上下级部门间用“/”隔开，且从最上级部门开始，例如“上海分公司/市场部/市场一部”。如出现相同的部门，则默认导入组织架构中顺序靠前的部门";
         } elseif($types == 'crm_activity'){
-            $content = "注意事项：\n1、表头标“*”的红色字体为必填项\n2、跟进时间：推荐格式为2020-2-1\n3、若相关数据有多条时用“/”区分例如：杭州科技有限公司／卡卡罗特软件科技有限公司\n4、所属客户中的客户需要存在系统中，且填写的所属客户名称与系统中的客户名称必须保持一致否则会导入失败\n5、创建人为系统员工，请填写系统员工“姓名”，若匹配不到系统员工，则会导致导入失败\n6、如果系统中存在多个名称重复的情况，会默认导入到最新的数据中";
+            $content = "注意事项：\n1、表头标“*”的红色字体为必填项\n2、跟进时间：推荐格式为2020-2-1\n3、若相关数据有多条时用“/”区分例如：杭州科技有限公司／卡卡罗特软件科技有限公司\n4、所属客户中的客户需要存在系统中，且填写的所属客户名称与系统中的客户名称必须保持一致否则会导入失败\n5、创建人为系统员工，请填写系统员工“姓名”，若匹配不到系统员工，则会导致导入失败\n6、相关联系人按所属客户匹配。联系人姓名匹配到多条记录时，该行会报错";
         }elseif($types == 'crm_pool'){
             $content = "注意事项：\n1、表头标“*”的红色字体为必填项\n2、日期时间：推荐格式为2020-02-02 13:13:13\n3、日期：推荐格式为2020-02-02\n4、手机号：支持6-15位数字（包含国外手机号格式）\n5、邮箱：只支持邮箱格式\n6、多行文本：字数限制为800字\n7、负责人不必填，若填写负责人，则数据将进入客户模块，否则进入公海模块";
         }else{
@@ -2665,7 +2665,8 @@ class Excel extends Common
             $max_row = $sheet->getHighestRow();
             // 最大列数
             $max_col_num = count($field_list) - 1;
-            $max_col_num += 3 * array_count_values(array_column($field_list, 'form_type'))['map_address'];
+            $fieldTypeCounts = array_count_values(array_column($field_list, 'form_type'));
+            $max_col_num += 3 * ($fieldTypeCounts['map_address'] ?? 0);
             $max_col = \PHPExcel_Cell::stringFromColumnIndex($max_col_num);
             
             // 每次导入条数
@@ -2737,6 +2738,8 @@ class Excel extends Common
             foreach ($dataList as $val) {
                 $fk = 0;
                 $data = [];
+                $empty_count = 0;
+                $not_null_field = [];
                 foreach ($field_list as $field) {
                     $temp_value = trim($val[$fk]);
                     // 特殊字段特殊处理
@@ -2760,7 +2763,16 @@ class Excel extends Common
                 }
                 $activityLogic = new \app\crm\logic\ActivityLogic();
                 $userData = db('admin_user')->where(['realname' => $val[1], 'status' => ['neq', 0]])->value('id');
-                $customerData = $db->where('name', $val[2])->value($db_id);
+                if ($types == 'crm_contacts') {
+                    $ownerContactIds = $db->where('name', $val[2])->limit(2)->column($db_id);
+                    if (count($ownerContactIds) > 1) {
+                        $error_data_func($val, $activity_name . '“' . $val[2] . '”存在同名记录，无法确定所属联系人');
+                        continue;
+                    }
+                    $customerData = reset($ownerContactIds);
+                } else {
+                    $customerData = $db->where('name', $val[2])->value($db_id);
+                }
                 $classData = db('crm_activity')->where(['content' => $val[0], 'activity_type' => $param['activity_type'], 'activity_type_id' => $customerData])->order('activity_id', 'asc')->select();
                 
                 if (empty($customerData)) {
@@ -2772,12 +2784,21 @@ class Excel extends Common
                     continue;
                 }
                 if ($types == 'crm_customer' && (!empty($val[5]) || !empty($val[6]))) {
-                    if(strstr($val[5], '/')||strstr($val[6], '/')){
-                        $val[5]= explode ( '/' , $val[5]);
-                        $val[6]= explode ( '/' , $val[6]);
+                    $contactsData = [];
+                    $contactNames = preg_split('/[\/,]/', $val[5] ?? '', -1, PREG_SPLIT_NO_EMPTY);
+                    foreach (array_unique($contactNames) as $contactName) {
+                        $matches = db('crm_contacts')->where(['customer_id' => $customerData, 'name' => $contactName])
+                            ->limit(2)->column('contacts_id');
+                        if (count($matches) > 1) {
+                            $error_data_func($val, '所属客户“' . $val[2] . '”下的相关联系人“' . $contactName . '”存在同名记录，无法确定相关联系人');
+                            continue 2;
+                        }
+                        if ($matches) {
+                            $contactsData[] = reset($matches);
+                        }
                     }
-                    $contactsData = db('crm_contacts')->where('name', ['in',arrayToString($val[5])])->column('contacts_id');
-                    $businessData = db('crm_business')->where('name', ['in',arrayToString($val[6])] )->column('business_id');
+                    $businessNames = explode('/', $val[6] ?? '');
+                    $businessData = db('crm_business')->where('name', ['in', arrayToString($businessNames)])->column('business_id');
                     $data['business_ids']=arrayToString($businessData);
                     $data['contacts_ids']=arrayToString($contactsData);
                 }
