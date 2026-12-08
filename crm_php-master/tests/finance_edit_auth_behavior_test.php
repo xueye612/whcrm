@@ -216,6 +216,55 @@ try {
     $res = $resultOf($makeController(['id' => $r2, 'remark' => $marker . '-cust'], $userRow($uCustRw))->update());
     fCheck(($res['data'] ?? '') === '编辑成功', 'controller: 客户读写+财务成员编辑客户关联记录成功');
 
+    // ===== 显式回款标记、查询权限及旧/新来源汇总 =====
+    $financeFields = (array)Db::name('finance_record')->getTableInfo('', 'fields');
+    if (in_array('receipt_type', $financeFields, true)) {
+        Db::name('crm_contract')->where('contract_id', $k1)->update(['money' => 50, 'check_status' => 2]);
+        Db::name('crm_contract')->where('contract_id', $k2)->update(['money' => 50, 'check_status' => 2]);
+        Db::name('crm_receivables')->insertGetId([
+            'number' => $marker . '-legacy', 'customer_id' => $c1, 'contract_id' => $k1,
+            'return_time' => date('Y-m-d'), 'money' => 12.35, 'check_status' => 2,
+            'create_user_id' => $uOwner, 'owner_user_id' => $uOwner,
+            'create_time' => $now, 'update_time' => $now,
+        ]);
+        $visibleReceiptId = (int)Db::name('finance_record')->insertGetId([
+            'direction' => 'income', 'customer_id' => $c1, 'contract_id' => $k1,
+            'business_id' => 0, 'amount' => 10.25, 'occur_date' => date('Y-m-d'),
+            'remark' => $marker . '-visible-receipt', 'rel_type' => 'contract',
+            'receipt_type' => 'contract', 'create_user_id' => $uOwner,
+            'create_time' => $now, 'update_time' => $now,
+        ]);
+        $hiddenReceiptId = (int)Db::name('finance_record')->insertGetId([
+            'direction' => 'income', 'customer_id' => $c1, 'contract_id' => $k2,
+            'business_id' => 0, 'amount' => 8.75, 'occur_date' => date('Y-m-d'),
+            'remark' => $marker . '-hidden-receipt', 'rel_type' => 'contract',
+            'receipt_type' => 'contract', 'create_user_id' => $otherOwner,
+            'create_time' => $now, 'update_time' => $now,
+        ]);
+        // A generated/legacy finance row remains unmarked and must not be counted again.
+        Db::name('finance_record')->insert([
+            'direction' => 'income', 'customer_id' => $c1, 'contract_id' => $k1,
+            'business_id' => 0, 'amount' => 12.35, 'occur_date' => date('Y-m-d'),
+            'remark' => $marker . '-unmarked-source', 'rel_type' => 'receivable',
+            'receipt_type' => 'none', 'create_user_id' => $uOwner,
+            'create_time' => $now, 'update_time' => $now,
+        ]);
+
+        $visibleList = $model->getDataList([
+            'user_id' => $uOwner, 'limit' => 50,
+            'map' => ['keyword' => $marker, 'receipt_type' => 'all'],
+        ]);
+        fCheck((int)$visibleList['dataCount'] === 1, 'receipt list: owner sees only their contract receipt');
+        fCheck((int)$visibleList['list'][0]['record_id'] === $visibleReceiptId, 'receipt list: hidden contract record is excluded');
+        fCheck(($visibleList['list'][0]['receipt_type'] ?? '') === 'contract', 'receipt list: row includes receipt_type');
+        fCheck(($visibleList['statistics']['totalIncome'] ?? '') === '10.25', 'receipt list: statistics use the same authorized filter');
+        fCheck($model->isRecordAccessible($hiddenReceiptId, $uOwner) === false, 'receipt access: customer relation does not reveal hidden contract');
+
+        $receiptMoney = (new \app\crm\model\Receivables())->getMoneyByContractId($k1);
+        fCheck(($receiptMoney['doneMoney'] ?? '') === '22.60', 'contract receipt total combines approved legacy and marked manual amounts without counting unmarked source');
+        fCheck(($receiptMoney['unMoney'] ?? '') === '27.40', 'contract balance preserves cents');
+    }
+
     Db::rollback();
 } catch (Throwable $e) {
     Db::rollback();

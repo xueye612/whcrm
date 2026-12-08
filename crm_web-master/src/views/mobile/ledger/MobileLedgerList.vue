@@ -152,6 +152,12 @@
           </el-select>
         </div>
         <div class="filter-field">
+          <label class="filter-label">登记人</label>
+          <el-select v-model="filters.register_user_id" placeholder="全部登记人" clearable filterable size="small" class="filter-control">
+            <el-option v-for="u in userOptions" :key="u.id" :label="u.realname" :value="u.id" />
+          </el-select>
+        </div>
+        <div class="filter-field">
           <label class="filter-label">处理人</label>
           <el-select
             v-model="filters.handler_user_id"
@@ -227,6 +233,7 @@ export default {
         category: '',
         customer_id: '',
         handler_user_id: '',
+        register_user_id: '',
         start_date: '',
         end_date: ''
       },
@@ -253,6 +260,7 @@ export default {
       if (f.category) c++
       if (f.customer_id) c++
       if (f.handler_user_id) c++
+      if (f.register_user_id) c++
       if (f.start_date) c++
       if (f.end_date) c++
       return c
@@ -345,7 +353,7 @@ export default {
       userListAPI({ page: 1, limit: 200, status: 1 })
         .then(res => {
           var data = res.data || {}
-          this.userOptions = data.list || data.userList || []
+          this.userOptions = Array.isArray(data) ? data : (data.list || data.userList || [])
         })
         .catch(() => {})
     },
@@ -357,6 +365,7 @@ export default {
       this.filters.category = ''
       this.filters.customer_id = ''
       this.filters.handler_user_id = ''
+      this.filters.register_user_id = ''
       this.filters.start_date = ''
       this.filters.end_date = ''
     },
@@ -385,6 +394,7 @@ export default {
         category: this.filters.category,
         customer_id: this.filters.customer_id || '',
         handler_user_id: this.filters.handler_user_id || '',
+        register_user_id: this.filters.register_user_id || '',
         start_date: this.filters.start_date || '',
         end_date: this.filters.end_date || ''
       }).then(res => {

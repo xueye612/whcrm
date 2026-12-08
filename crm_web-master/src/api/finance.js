@@ -74,6 +74,14 @@ export function financeRecordDelete(data) {
   })
 }
 
+export function financeRecordConfirmReceipts(data) {
+  return request({
+    url: 'finance/record/confirmReceipts',
+    method: 'post',
+    data
+  })
+}
+
 // Finance Plan
 export function financePlanIndex(data) {
   return request({

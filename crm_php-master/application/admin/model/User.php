@@ -805,6 +805,11 @@ class User extends Common
 
         //权限数组
         $authList = rulesListToArray($rulesList, $newRuleIds);
+        $manageServerInventory = in_array(1, array_map('intval', (array)$adminTypes), true);
+        $authList['serverInventory'] = [
+            'index' => $manageServerInventory || \app\work\logic\ServerInventoryAccess::staffReadEnabled(),
+            'manage' => $manageServerInventory,
+        ];
         //应用控制
         $adminConfig = db('admin_config')->where(['pid' => 0, 'status' => 1])->column('module');
         $adminConfig = $adminConfig ? array_merge($adminConfig, ['bi', 'admin']) : ['bi', 'admin'];

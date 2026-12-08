@@ -43,7 +43,18 @@ class FinanceService
             if ($contract) $businessId = (int)($contract['business_id'] ?? 0);
         }
 
-        $returnTime = !empty($recv['return_time']) ? (int)$recv['return_time'] : time();
+        $returnTime = (string)($recv['return_time'] ?? '');
+        if ($returnTime === '' || $returnTime === '0') {
+            $occurDate = date('Y-m-d');
+        } elseif (ctype_digit($returnTime)) {
+            $occurDate = date('Y-m-d', (int)$returnTime);
+        } else {
+            $returnDate = \DateTimeImmutable::createFromFormat('!Y-m-d', $returnTime);
+            if (!$returnDate || $returnDate->format('Y-m-d') !== $returnTime) {
+                return [false, 'invalid receivable return date'];
+            }
+            $occurDate = $returnTime;
+        }
         $amount = round((float)$recv['money'], 2);
         $now = time();
 
@@ -56,7 +67,7 @@ class FinanceService
                 'plan_id' => (int)$recv['plan_id'],
                 'receivables_id' => $receivablesId,
                 'amount' => $amount,
-                'occur_date' => date('Y-m-d', $returnTime),
+                'occur_date' => $occurDate,
                 'type_id' => 0,
                 'remark' => 'receivable auto #' . $receivablesId,
                 'rel_type' => 'receivable',

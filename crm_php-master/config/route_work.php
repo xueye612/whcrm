@@ -193,6 +193,15 @@ return [
 	'work/task_notify/scan' => ['work/task_notify/scan', ['method' => 'GET']],
 	'work/task_notify/baseline' => ['work/task_notify/baseline', ['method' => 'GET']],
 
+    // 私有服务器台账（仅系统管理员）；到期扫描使用独立调度密钥。
+    'work/server/index' => ['work/server/index', ['method' => 'POST']],
+    'work/server/read' => ['work/server/read', ['method' => 'POST']],
+    'work/server/save' => ['work/server/save', ['method' => 'POST']],
+    'work/server/update' => ['work/server/update', ['method' => 'POST']],
+    'work/server/archive' => ['work/server/archive', ['method' => 'POST']],
+    'work/server/delete' => ['work/server/delete', ['method' => 'POST']],
+    'work/server_reminder/scan' => ['work/server_reminder/scan', ['method' => 'GET']],
+
 	// MISS路由
 	'__miss__'  => 'admin/base/miss',
 ];

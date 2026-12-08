@@ -96,6 +96,12 @@
             <el-option v-for="item in statusOptions" :key="item" :label="item" :value="item" />
           </el-select>
         </el-form-item>
+        <el-form-item label="登记人" prop="register_user_id">
+          <xh-user-cell :value="registerUserSelection" :info-params="{ active_only: 1 }" :radio="true" @value-change="setRegisterUser" />
+        </el-form-item>
+        <el-form-item label="处理人" prop="handler_user_id">
+          <xh-user-cell :value="handlerUserSelection" :info-params="{ active_only: 1 }" :radio="true" @value-change="setHandlerUser" />
+        </el-form-item>
         <el-form-item v-if="form.status === '已完成'" label="扩展到演示版本" prop="demo_extension_required">
           <el-radio-group v-model="form.demo_extension_required">
             <el-radio :label="1">需要</el-radio>
@@ -176,7 +182,9 @@ export default {
     selectedContract() {
       if (!this.form.contract_id) return null
       return this.contractOptions.find(item => String(item.contract_id) === String(this.form.contract_id)) || null
-    }
+    },
+    handlerUserSelection() { return this.form.handler_user_id ? [{ id: this.form.handler_user_id }] : [] },
+    registerUserSelection() { return this.form.register_user_id ? [{ id: this.form.register_user_id }] : [] }
   },
   created() {
     this.form = this.createEmptyForm()
@@ -205,6 +213,8 @@ export default {
   },
   methods: {
     getFeedbackContactLabel,
+    setHandlerUser(data) { const v = data && data.value && data.value[0]; this.form.handler_user_id = v ? (v.id || v.user_id) : '' },
+    setRegisterUser(data) { const v = data && data.value && data.value[0]; this.form.register_user_id = v ? (v.id || v.user_id) : '' },
     createEmptyForm() {
       const userId = this.userInfo && this.userInfo.id
       return {
@@ -216,7 +226,7 @@ export default {
         category: DEFAULT_LEDGER_CATEGORY,
         status: '待处理',
         demo_extension_required: null,
-        handler_user_id: userId || '',
+        handler_user_id: '',
         register_user_id: userId || '',
         customer_id: ''
       }
@@ -376,7 +386,7 @@ export default {
         category: this.form.category,
         status: this.form.status || '待处理',
         demo_extension_required: this.form.demo_extension_required,
-        handler_user_id: this.form.handler_user_id || userId,
+        handler_user_id: this.form.handler_user_id || '',
         register_user_id: this.form.register_user_id || userId
       }, () => this.formatNow())
       payload.sync_task_status = 1
@@ -402,7 +412,7 @@ export default {
         const raw = localStorage.getItem(this.draftKey)
         if (!raw) return
         const parsed = JSON.parse(raw)
-        this.form = Object.assign(this.createEmptyForm(), parsed)
+        this.form = Object.assign(this.createEmptyForm(), parsed, { handler_user_id: '' })
         this.contractKeyword = parsed.contract_keyword || ''
         if (this.form.contract_id) {
           this.restoreSelectedContract()

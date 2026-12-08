@@ -5,6 +5,7 @@
 namespace app\finance\controller;
 
 use app\admin\controller\ApiCommon;
+use think\Db;
 use think\Hook;
 use think\Request;
 
@@ -13,8 +14,8 @@ class Record extends ApiCommon
     public function _initialize()
     {
         $action = [
-            'permission' => ['index'],
-            'allow' => []
+            'permission' => [],
+            'allow' => ['confirmreceipts']
         ];
         Hook::listen('check_auth', $action);
         $request = Request::instance();
@@ -45,6 +46,36 @@ class Record extends ApiCommon
             return resultArray(['error' => '收支流水加载失败：' . $e->getMessage()]);
         }
         return resultArray(['data' => $data]);
+    }
+
+    /** 明确确认既有手工收入为合同回款；不会创建 crm_receivables。 */
+    public function confirmReceipts()
+    {
+        if (!checkPerByAction('finance', 'record', 'update')) return resultArray(['error' => '无权操作']);
+        if (!model('FinanceRecord')->supportsReceiptType()) return resultArray(['error' => '当前数据库未执行回款标记升级，请先应用 20261207_finance_receipt_forward.sql']);
+        $param = Request::instance()->param();
+        $ids = $param['ids'] ?? [];
+        if (!is_array($ids) || !$ids) return resultArray(['error' => '请选择要确认的流水']);
+        $ids = array_values(array_unique(array_filter(array_map('intval', $ids))));
+        if (!$ids || count($ids) !== count($param['ids'])) return resultArray(['error' => '流水ID格式不正确']);
+        $userId = (int)($this->userInfo['id'] ?? 0);
+        $model = model('FinanceRecord');
+        Db::startTrans();
+        try {
+            $records = Db::name('finance_record')->where('record_id', 'in', $ids)->lock(true)->select();
+            if (count($records) !== count($ids)) throw new \RuntimeException('部分流水不存在');
+            foreach ($records as $record) {
+                if (($record['direction'] ?? '') !== 'income' || (float)$record['amount'] <= 0 || !empty($record['receivables_id']) || in_array($record['rel_type'] ?? '', ['receivable', 'receivable_offset'], true) || (!empty($record['receipt_type']) && $record['receipt_type'] !== 'none')) throw new \RuntimeException('只能确认尚未标记的手工收入流水');
+                if (empty($record['contract_id']) || !Db::name('crm_contract')->where('contract_id', (int)$record['contract_id'])->find()) throw new \RuntimeException('每条流水必须关联有效合同');
+                if (!$model->isRecordEditable($record['record_id'], $userId)) throw new \RuntimeException('无权确认部分流水');
+            }
+            Db::name('finance_record')->where('record_id', 'in', $ids)->where('direction', 'income')->update(['receipt_type' => 'contract']);
+            Db::commit();
+            return resultArray(['data' => ['confirmed' => count($ids)]]);
+        } catch (\Throwable $e) {
+            Db::rollback();
+            return resultArray(['error' => $e->getMessage()]);
+        }
     }
 
     public function read()
@@ -103,6 +134,9 @@ class Record extends ApiCommon
         if ($relationError) {
             return resultArray(['error' => $relationError]);
         }
+        unset($param['receivables_id']); // only the receivables workflow may set this source link
+        $receiptError = $this->validateReceiptType($param, []);
+        if ($receiptError) return resultArray(['error' => $receiptError]);
         $param['create_user_id'] = $userInfo['id'];
         // 经办人默认为当前用户
         if (empty($param['handler_user_id'])) {
@@ -173,6 +207,10 @@ class Record extends ApiCommon
         if (!$model->isRecordEditable($recordId, $userId)) {
             return resultArray(['error' => '无权限']);
         }
+        if (array_key_exists('receivables_id', $param)) return resultArray(['error' => '系统回款来源不可修改']);
+        if (!empty($old['receivables_id']) || in_array($old['rel_type'] ?? '', ['receivable', 'receivable_offset'], true)) {
+            return resultArray(['error' => '系统回款流水不可编辑']);
+        }
         if (!empty($param['plan_id'])) {
             $plan = db('finance_plan')->where('plan_id', $param['plan_id'])->find();
             if (!$plan) {
@@ -184,6 +222,8 @@ class Record extends ApiCommon
         if ($relationError) {
             return resultArray(['error' => $relationError]);
         }
+        $receiptError = $this->validateReceiptType($param, $old);
+        if ($receiptError) return resultArray(['error' => $receiptError]);
         // 修改关联时校验目标对象权限：原记录已通过 isRecordEditable 校验，
         // 此处防止把记录改挂到当前用户不可见的客户/合同/商机上（伪造关联越权）
         $relationChanged = ((int)($param['contract_id'] ?? 0) !== (int)($old['contract_id'] ?? 0))
@@ -334,6 +374,47 @@ class Record extends ApiCommon
         $param['business_id'] = $businessId;
 
         return '';
+    }
+
+    protected function validateReceiptType(&$param, array $old)
+    {
+        $typeValue = array_key_exists('receipt_type', $param) ? $param['receipt_type'] : ($old['receipt_type'] ?? 'none');
+        $type = trim((string)$typeValue);
+        if (!in_array($type, ['none', 'contract', 'customer'], true)) return '回款类型无效';
+        if ($type === 'none') { $param['receipt_type'] = 'none'; return ''; }
+        if (!model('FinanceRecord')->supportsReceiptType()) return '当前数据库未执行回款标记升级，请先应用 20261207_finance_receipt_forward.sql';
+        if ((float)($param['amount'] ?? $old['amount'] ?? 0) <= 0) return '回款金额必须大于0';
+        if (($param['direction'] ?? $old['direction'] ?? '') !== 'income') return '只有收入流水可以标记回款';
+        if (!empty($old['receivables_id']) || in_array($old['rel_type'] ?? '', ['receivable', 'receivable_offset'], true)) return '系统回款流水不能再次标记';
+        if ($type === 'contract') {
+            $contractId = (int)($param['contract_id'] ?? $old['contract_id'] ?? 0);
+            $contract = $contractId > 0 ? Db::name('crm_contract')->where('contract_id', $contractId)->field('contract_id,customer_id')->find() : null;
+            if (!$contract) return '请选择有效合同';
+            if (empty($contract['customer_id']) || !Db::name('crm_customer')->where('customer_id', (int)$contract['customer_id'])->find()) return '合同未关联有效客户';
+            $param['contract_id'] = $contractId;
+            $param['customer_id'] = (int)$contract['customer_id'];
+            $param['business_id'] = 0;
+            $param['rel_type'] = 'contract';
+        } else {
+            $customerId = (int)($param['customer_id'] ?? $old['customer_id'] ?? 0);
+            if ($customerId <= 0 || !Db::name('crm_customer')->where('customer_id', $customerId)->find()) return '请选择有效客户';
+            $effectiveContractId = array_key_exists('contract_id', $param) ? (int)$param['contract_id'] : (int)($old['contract_id'] ?? 0);
+            if ($effectiveContractId > 0) return '客户回款不能关联合同';
+            $param['customer_id'] = $customerId;
+            $param['contract_id'] = 0;
+            $param['business_id'] = 0;
+            $param['rel_type'] = 'customer';
+        }
+        $userId = (int)($this->userInfo['id'] ?? 0);
+        if (!$this->validateReceiptTargetEditable($param, $userId)) return '无权关联所选回款对象';
+        $param['receipt_type'] = $type;
+        return '';
+    }
+
+    protected function validateReceiptTargetEditable(array $param, $userId)
+    {
+        $model = model('FinanceRecord');
+        return $model->isRelationTargetEditable($param, $userId);
     }
 
     /**

@@ -11,13 +11,31 @@
         mode="horizontal"
         active-text-color="#2362FB"
         @select="navItemsClick">
-        <el-menu-item
-          v-for="(item, index) in showItems"
-          :key="index"
-          :index="item.path">
-          <i :style="{ fontSize: item.fontSize }" :class="item.icon" />
-          <span>{{ item.title }}</span>
-        </el-menu-item>
+        <template v-for="(item, index) in showItems">
+          <el-submenu
+            v-if="item.module === 'workbench'"
+            :key="`submenu-${index}`"
+            index="workbench-menu">
+            <template slot="title">
+              <i :style="{ fontSize: item.fontSize }" :class="item.icon" />
+              <span>{{ item.title }}</span>
+            </template>
+            <el-menu-item
+              v-for="child in item.children"
+              :key="child.path"
+              :index="child.path">
+              <i :class="child.icon" />
+              <span>{{ child.title }}</span>
+            </el-menu-item>
+          </el-submenu>
+          <el-menu-item
+            v-else
+            :key="`item-${index}`"
+            :index="item.path">
+            <i :style="{ fontSize: item.fontSize }" :class="item.icon" />
+            <span>{{ item.title }}</span>
+          </el-menu-item>
+        </template>
         <el-menu-item
           ref="navManagerMenu"
           index="other">
@@ -108,6 +126,12 @@ import { mapGetters } from 'vuex'
 import { Loading } from 'element-ui'
 import { on, off } from '@/utils/dom'
 
+function hasGrantedPermission(value) {
+  if (value === true || value === 1) return true
+  if (!value || typeof value !== 'object') return false
+  return Object.keys(value).some(key => hasGrantedPermission(value[key]))
+}
+
 export default {
   components: {
     SystemMessage,
@@ -148,10 +172,12 @@ export default {
       'lang',
       'logo',
       'crm',
+      'crmRouters',
       'bi',
       'manage',
       'oa',
       'project',
+      'allAuth',
       'navActiveIndex',
       'collapse',
       'headerModule'
@@ -169,56 +195,54 @@ export default {
         icon: 'wk wk-logout'
       }]
     },
+    hasCrmWorkbench() {
+      return this.crm && Object.keys(this.crm)
+        .some(key => key !== 'followRecord' && hasGrantedPermission(this.crm[key]))
+    },
+    workbenchChildren() {
+      const children = []
+      if (this.hasCrmWorkbench) {
+        children.push({ title: '仪表盘', path: '/crm/workbench', icon: 'wk wk-workbench' })
+      }
+      if (this.oa && this.oa.taskExamine) {
+        children.push({ title: '审批中心', path: '/taskExamine/examine-index/my', icon: 'wk wk-office' })
+      }
+      if (this.oa && this.oa.log) {
+        children.push({ title: '工作日志', path: '/workLog', icon: 'wk wk-log' })
+      }
+      return children
+    },
+    crmEntryPath() {
+      if (this.crm && this.crm.customer && this.crm.customer.index) return '/crm/customer'
+      for (const group of this.crmRouters || []) {
+        if (group.hidden || group.ignore || !group.children) continue
+        const child = group.children.find(item => !item.hidden && !item.ignore && item.path && item.path !== 'workbench')
+        if (child) return `${group.path}/${child.path}`.replace(/\/{2,}/g, '/')
+      }
+      if (this.crm && this.crm.followRecord && this.crm.followRecord.read) return '/crm/follow'
+      return '/crm'
+    },
     allItemsObj() {
       var tempsItems = {}
-      if (this.crm) {
+      const workbenchPath = this.workbenchChildren.length ? this.workbenchChildren[0].path : ''
+      if (this.workbenchChildren.length) {
         tempsItems.workbench = {
           title: '工作台',
           type: 0,
           module: 'workbench',
-          path: '/crm/workbench',
+          path: workbenchPath,
+          children: this.workbenchChildren,
           icon: 'wk wk-workbench',
           fontSize: '17px'
         }
+      }
+      if (this.crm) {
         tempsItems.crm = {
           title: '客户经营',
           type: 1,
           module: 'crm',
-          path: '/crm/customer',
+          path: this.crmEntryPath,
           icon: 'wk wk-customer',
-          fontSize: '17px'
-        }
-      }
-
-      if (this.oa && this.oa.taskExamine) {
-        tempsItems.taskExamine = {
-          title: '审批办公',
-          type: 4,
-          module: 'taskExamine',
-          path: '/taskExamine/examine-index/my',
-          icon: 'wk wk-office',
-          fontSize: '16px'
-        }
-      }
-
-      if (this.oa && this.oa.log) {
-        tempsItems.log = {
-          title: '日志',
-          type: 3,
-          module: 'log',
-          path: '/workLog',
-          icon: 'wk wk-log',
-          fontSize: '17px'
-        }
-      }
-
-      if (this.oa && this.oa.book && this.oa.book.index) {
-        tempsItems.book = {
-          title: '通讯录',
-          type: 6,
-          module: 'book',
-          path: '/addressBook',
-          icon: 'wk wk-address-book',
           fontSize: '17px'
         }
       }
@@ -229,6 +253,14 @@ export default {
           type: 2,
           module: 'project',
           path: '/project/workbench',
+          icon: 'wk wk-project',
+          fontSize: '15px'
+        }
+      } else if (this.allAuth && this.allAuth.serverInventory && this.allAuth.serverInventory.index) {
+        tempsItems.project = {
+          title: '服务器台账',
+          module: 'project',
+          path: '/project/server',
           icon: 'wk wk-project',
           fontSize: '15px'
         }
@@ -365,18 +397,31 @@ export default {
     },
 
     changeNavIndex() {
-      let isHidden = true
-      for (let index = 0; index < this.showItems.length; index++) {
-        const element = this.showItems[index]
-        if (this.navIndex == element.path) {
-          isHidden = false
+      let activeIndex = 'other'
+      const currentPath = this.$route.path
+      for (const element of this.showItems) {
+        const activeChild = (element.children || []).find(child => child.path === currentPath)
+        if (activeChild) {
+          activeIndex = activeChild.path
+          break
         }
+        if (this.isNavItemActive(element)) activeIndex = element.path
       }
+      if (this.navActiveIndex != activeIndex) {
+        this.$store.commit('SET_NAVACTIVEINDEX', activeIndex)
+      }
+    },
 
-      const navActiveIndex = isHidden ? 'other' : this.navIndex
-      if (this.navActiveIndex != navActiveIndex) {
-        this.$store.commit('SET_NAVACTIVEINDEX', navActiveIndex)
+    isNavItemActive(item) {
+      const currentPath = this.$route.path
+      if (item.module === 'workbench' &&
+          (currentPath.startsWith('/taskExamine/') || currentPath.startsWith('/workLog'))) {
+        return true
       }
+      if (item.module === 'crm' && currentPath.startsWith('/crm/') && currentPath !== '/crm/workbench') {
+        return true
+      }
+      return this.navIndex == item.path
     },
 
     navItemsClick(path) {
@@ -428,8 +473,8 @@ export default {
      * 有客户权限点击logo 进入仪表盘
      */
     enterCustoemBoard() {
-      if (this.crm) {
-        this.$router.push('/crm/workbench')
+      if (this.allItemsObj.workbench) {
+        this.$router.push(this.allItemsObj.workbench.path)
       }
     },
 
@@ -479,10 +524,9 @@ export default {
       this.navManagerShow = false
       this.$router.push(path)
 
-      let navActiveIndex = path
-      if (!this.headerModule.includes(module)) {
-        navActiveIndex = 'other'
-      }
+      const visibleItem = this.items.find(item => item.module === module)
+      let navActiveIndex = visibleItem ? visibleItem.path : 'other'
+      if (!visibleItem && !this.headerModule.includes(module)) navActiveIndex = 'other'
       this.$store.commit('SET_NAVACTIVEINDEX', navActiveIndex)
     },
 

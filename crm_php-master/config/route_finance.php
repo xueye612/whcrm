@@ -19,6 +19,7 @@ return [
     'finance/record/save'   => ['finance/record/save',   ['method' => 'POST']],
     'finance/record/update' => ['finance/record/update', ['method' => 'POST']],
     'finance/record/delete' => ['finance/record/delete', ['method' => 'POST']],
+    'finance/record/confirmReceipts' => ['finance/record/confirmReceipts', ['method' => 'POST']],
 
     // [收支计划]
     'finance/plan/index'  => ['finance/plan/index',  ['method' => 'POST']],

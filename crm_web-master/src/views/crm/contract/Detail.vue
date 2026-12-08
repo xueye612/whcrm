@@ -85,7 +85,6 @@ import CRMEditBaseInfo from '../components/CRMEditBaseInfo' // 商机基本信�
 import RelativeHandle from '../components/RelativeHandle' // 相关操作
 import RelativeTeam from '../components/RelativeTeam' // 团队成员
 import RelativeProduct from '../components/RelativeProduct' // 团队成员
-import RelativeReturnMoney from '../components/RelativeReturnMoney' // 相关回款
 import RelativeFiles from '../components/RelativeFiles' // 相关附件
 import RelativeVisit from '../components/RelativeVisit' // 回访
 import RelativePrint from '../components/RelativePrint' // 相关打印
@@ -108,7 +107,6 @@ export default {
     RelativeHandle,
     RelativeTeam,
     RelativeProduct,
-    RelativeReturnMoney,
     RelativeFiles,
     RelativeVisit,
     RelativePrint,
@@ -214,9 +212,6 @@ export default {
       if (this.crm.product && this.crm.product.index) {
         tempsTabs.push({ label: this.getTabName('产品', this.tabsNumber.productCount), name: 'RelativeProduct' })
       }
-      if (this.crm.receivables && this.crm.receivables.index) {
-        tempsTabs.push({ label: this.getTabName('回款', this.tabsNumber.receivablesCount), name: 'RelativeReturnMoney' })
-      }
       if (this.crm.visit && this.crm.visit.index) {
         tempsTabs.push({ label: this.getTabName('回访', this.tabsNumber.returnVisitCount), name: 'RelativeVisit' })
       }
@@ -254,11 +249,6 @@ export default {
         color: '#D376FF',
         command: 11,
         label: '任务'
-      }, {
-        icon: 'receivables',
-        color: '#FFB940',
-        command: 7,
-        label: '回款'
       }, {
         icon: 'log',
         color: '#5864FF',

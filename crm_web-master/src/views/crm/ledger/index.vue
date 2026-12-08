@@ -80,11 +80,6 @@
             <el-option v-for="item in statusOptions" :key="item" :label="item" :value="item" />
           </el-select>
         </el-form-item>
-        <el-form-item label="分类">
-          <el-select v-model="filters.category" clearable placeholder="全部">
-            <el-option v-for="item in categoryOptions" :key="item" :label="item" :value="item" />
-          </el-select>
-        </el-form-item>
         <el-form-item label="时间">
           <el-date-picker
             v-model="filters.feedback_date"
@@ -107,11 +102,28 @@
         </el-form-item>
       </el-form>
       <div class="filter-actions">
-        <el-button v-if="canRead" :loading="exportLoading" @click="handleExport">导出Excel</el-button>
+        <el-button @click="moreFiltersVisible = true">{{ filters.register_user_id || filters.category ? '更多（已筛选）' : '更多' }}</el-button>
         <el-button v-if="canSave" type="primary" @click="openCreate">新建台账</el-button>
-        <el-button v-if="canUpdate" :loading="qualityLoading" @click="showQualityCheck">数据质量检查</el-button>
       </div>
     </div>
+
+    <el-dialog :visible.sync="moreFiltersVisible" title="更多筛选与工具" width="min(420px, 92vw)" append-to-body>
+      <el-form :model="filters" label-width="70px">
+        <el-form-item label="登记人">
+          <xh-user-cell :value="filterRegisterUser" :info-params="{ active_only: 1 }" :radio="true" placeholder="登记人" @value-change="handleFilterRegisterChange" />
+        </el-form-item>
+        <el-form-item label="分类">
+          <el-select v-model="filters.category" clearable placeholder="全部">
+            <el-option v-for="item in categoryOptions" :key="item" :label="item" :value="item" />
+          </el-select>
+        </el-form-item>
+      </el-form>
+      <div slot="footer">
+        <el-button v-if="canRead" :loading="exportLoading" @click="handleExport">导出 Excel</el-button>
+        <el-button v-if="canUpdate" :loading="qualityLoading" @click="moreFiltersVisible = false; showQualityCheck()">数据质量检查</el-button>
+        <el-button type="primary" @click="moreFiltersVisible = false; handleSearch()">查询</el-button>
+      </div>
+    </el-dialog>
 
     <ledger-statistics-panel
       ref="ledgerStats"
@@ -673,12 +685,15 @@ export default {
         customer_id: '',
         contract_id: '',
         handler_user_id: '',
+        register_user_id: '',
         status: '',
         category: '',
         feedback_date: [],
         keyword: ''
       },
       filterHandlerUser: [],
+      filterRegisterUser: [],
+      moreFiltersVisible: false,
       statusOptions: [...LEDGER_STATUS_OPTIONS],
       categoryOptions: ['使用指导', '操作错误', '功能完善', '系统BUG', '新增需求', '三方问题', '其他问题'],
       channelOptions: ['微信', '电话', '现场', '转述', '其他'],
@@ -1193,6 +1208,12 @@ export default {
       const first = selected[0]
       this.filters.handler_user_id = first ? (first.id || first.user_id) : ''
     },
+    handleFilterRegisterChange(data) {
+      const selected = data && Array.isArray(data.value) ? data.value : []
+      this.filterRegisterUser = selected
+      const first = selected[0]
+      this.filters.register_user_id = first ? (first.id || first.user_id) : ''
+    },
     applyRouteQuery(needFetch) {
       const ledgerId = this.$route.query.ledger_id
       if (ledgerId) {
@@ -1424,6 +1445,7 @@ export default {
       }
       if (this.filters.contract_id) params.contract_id = this.filters.contract_id
       if (this.filters.handler_user_id) params.handler_user_id = this.filters.handler_user_id
+      if (this.filters.register_user_id) params.register_user_id = this.filters.register_user_id
       if (this.filters.status) params.status = this.filters.status
       if (this.filters.category) params.category = this.filters.category
       if (this.filters.keyword) params.keyword = this.filters.keyword
@@ -1538,6 +1560,7 @@ export default {
         customer_id: '',
         contract_id: '',
         handler_user_id: '',
+        register_user_id: '',
         status: '',
         category: '',
         feedback_date: this.getDefaultFilterDateRange(),
@@ -1545,6 +1568,7 @@ export default {
       }
       this.contractOptions = []
       this.filterHandlerUser = []
+      this.filterRegisterUser = []
 
       this.clearRouteCustomer()
       this.page = 1
@@ -1579,7 +1603,7 @@ export default {
         finish_time: '',
         work_id: '',
         class_id: '',
-        handler_user_id: this.getCurrentUserSelection(),
+        handler_user_id: [],
         register_user_id: this.getCurrentUserSelection(),
         reply_content: '',
         demo_extension_required: null,
@@ -1589,7 +1613,7 @@ export default {
       if (draft) {
         this.form.customer_id = []
         this.form.business_id = []
-        this.form.handler_user_id = draft.handler_user_id || this.getCurrentUserSelection()
+        this.form.handler_user_id = []
         this.form.register_user_id = draft.register_user_id || this.getCurrentUserSelection()
       }
       this.fetchClassOptions(this.form.work_id)
@@ -3546,16 +3570,6 @@ export default {
   .kv-grid {
     grid-template-columns: 1fr;
   }
-  .filter-form {
-    flex-direction: column;
-    align-items: stretch;
-  }
-  .filter-form .el-input,
-  .filter-form .el-select,
-  .filter-form .el-date-editor {
-    width: 100%;
-  }
-
   .relation-summary-card {
     align-items: flex-start;
     flex-direction: column;

@@ -745,7 +745,7 @@ export default {
         work_id: '',
         class_id: '',
         register_user_id: this.getCurrentUserSelection(),
-        handler_user_id: this.getCurrentUserSelection(),
+        handler_user_id: [],
         reply_content: '',
         demo_extension_required: null,
         close_reason: ''

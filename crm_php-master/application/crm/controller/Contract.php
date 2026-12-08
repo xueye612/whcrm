@@ -375,6 +375,15 @@ class Contract extends ApiCommon
                 }                
             }
             if ($isDel) {
+                $financeFields = Db::name('finance_record')->getTableInfo('', 'fields');
+                if (in_array('receipt_type', (array)$financeFields, true) && Db::name('finance_record')
+                    ->where('contract_id', (int)$v)->where('direction', 'income')
+                    ->where('receipt_type', 'contract')->count() > 0) {
+                    $isDel = false;
+                    $errorMessage[] = '合同 ' . $data['name'] . ' 下已有收支回款，不能删除';
+                }
+            }
+            if ($isDel) {
                 $delIds[] = $v;
             }             
         }

@@ -25,6 +25,17 @@ export default [
     }]
   },
   {
+    ...layout('/project', { permissions: ['serverInventory', 'index'] }),
+    children: [{
+      path: 'server',
+      component: () => import('@/views/pm/server/index'),
+      meta: {
+        title: '服务器台账',
+        icon: 'record'
+      }
+    }]
+  },
+  {
     ...layout('/project', { permissions: ['ledger', 'ledger', 'index'] }),
     children: [{
       path: 'ledger',

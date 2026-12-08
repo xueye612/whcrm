@@ -1,5 +1,5 @@
 <template>
-  <el-container>
+  <el-container :class="{ 'crm-receivables-layout': $route.path === '/crm/receivables' }">
     <el-header class="nav-container">
       <navbar
         :nav-index="navbarIndex"
@@ -104,13 +104,6 @@ export default {
           label: '合同'
         })
       }
-      if (this.crm.receivables && this.crm.receivables.save) {
-        addItems.push({
-          icon: 'receivables',
-          index: 'receivables',
-          label: '回款'
-        })
-      }
       if (this.crm.invoice && this.crm.invoice.save) {
         addItems.push({
           icon: 'invoice',
@@ -201,5 +194,11 @@ export default {
   box-shadow: 0px 1px 2px #dbdbdb;
   z-index: 100;
   min-width: 1200px;
+}
+
+.crm-receivables-layout .nav-container,
+.crm-receivables-layout > .el-container,
+.crm-receivables-layout #crm-main-container {
+  min-width: 0;
 }
 </style>

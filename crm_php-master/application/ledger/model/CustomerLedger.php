@@ -37,6 +37,9 @@ class CustomerLedger extends Common
         if (!empty($map['handler_user_id'])) {
             $where['ledger.handler_user_id'] = $map['handler_user_id'];
         }
+        if (!empty($map['register_user_id'])) {
+            $where['ledger.register_user_id'] = $map['register_user_id'];
+        }
         if (!empty($map['business_id'])) {
             $where['ledger.business_id'] = $map['business_id'];
         }

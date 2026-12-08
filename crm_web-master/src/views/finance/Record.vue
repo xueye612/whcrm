@@ -24,6 +24,7 @@
         </el-select>
 
         <el-select
+          v-if="!receiptViewMode"
           v-model="filters.direction"
           class="filter-item"
           size="mini"
@@ -33,6 +34,14 @@
           @change="handleFilterDirectionChange">
           <el-option label="收入" value="income" />
           <el-option label="支出" value="expense" />
+        </el-select>
+
+        <el-input v-model="filters.keyword" class="filter-item" size="mini" placeholder="备注关键词" clearable style="width: 150px" @keyup.enter.native="handleSearch" />
+        <el-select v-if="!receiptViewMode" v-model="filters.receipt_type" class="filter-item" size="mini" placeholder="回款关联" clearable style="width: 120px">
+          <el-option label="全部回款" value="all" />
+          <el-option label="合同回款" value="contract" />
+          <el-option label="客户回款" value="customer" />
+          <el-option label="未关联回款" value="none" />
         </el-select>
 
         <el-select
@@ -99,17 +108,21 @@
           size="mini"
           start-placeholder="开始"
           end-placeholder="结束"
+          clearable
           value-format="yyyy-MM-dd"
           style="width: 250px" />
         <div class="filter-actions">
           <el-button type="primary" size="mini" @click="handleSearch">筛选</el-button>
           <el-button size="mini" @click="resetFilters">重置</el-button>
-          <el-tooltip :disabled="recordAuth.save" effect="dark" content="暂无权限" placement="bottom">
+          <el-tooltip v-if="!receiptViewMode" :disabled="recordAuth.save" effect="dark" content="暂无权限" placement="bottom">
             <el-button
               :disabled="!recordAuth.save"
               type="success"
               size="mini"
               @click="recordAuth.save && openDialog()">新增流水</el-button>
+          </el-tooltip>
+          <el-tooltip v-if="!receiptViewMode" :disabled="recordAuth.save" effect="dark" content="暂无权限" placement="bottom">
+            <el-button :disabled="!recordAuth.save" type="warning" size="mini" @click="recordAuth.save && openReceiptDialog()">登记回款</el-button>
           </el-tooltip>
         </div>
       </div>
@@ -145,14 +158,14 @@
           <span class="stat-value">{{ statistics.totalCount }}</span>
         </div>
         <div class="stat-item income-stat">
-          <span class="stat-label">收入总额：</span>
+          <span class="stat-label">{{ receiptViewMode ? '回款总额' : '收入总额' }}：</span>
           <span class="stat-value income-value">+{{ statistics.totalIncome }}</span>
         </div>
-        <div class="stat-item expense-stat">
+        <div v-if="!receiptViewMode" class="stat-item expense-stat">
           <span class="stat-label">支出总额：</span>
           <span class="stat-value expense-value">-{{ statistics.totalExpense }}</span>
         </div>
-        <div class="stat-item profit-stat">
+        <div v-if="!receiptViewMode" class="stat-item profit-stat">
           <span class="stat-label">盈亏：</span>
           <span :class="['stat-value', parseFloat(statistics.profit) >= 0 ? 'profit-positive' : 'profit-negative']">
             {{ parseFloat(statistics.profit) >= 0 ? '+' : '' }}{{ statistics.profit }}
@@ -162,17 +175,25 @@
     </el-card>
 
     <el-card shadow="never" class="table-card">
+      <div v-if="!receiptViewMode && !embeddedMode && selectedRecordIds.length" class="selection-actions">
+        <span>已选择 {{ selectedRecordIds.length }} 条</span>
+        <el-button :disabled="!recordAuth.update" size="mini" type="warning" @click="confirmSelectedReceipts">确认所选为合同回款</el-button>
+        <el-button size="mini" @click="clearSelection">取消选择</el-button>
+      </div>
       <el-table
         v-loading="recordLoading"
+        ref="recordTable"
         :data="records"
         :default-sort="{ prop: 'occur_date', order: 'descending' }"
         border
         stripe
         size="medium"
         style="width: 100%"
-        @sort-change="handleTableSortChange">
+        @sort-change="handleTableSortChange"
+        @selection-change="handleRecordSelectionChange">
+        <el-table-column v-if="!receiptViewMode && !embeddedMode" :selectable="isConfirmableReceipt" type="selection" width="48" align="center" />
         <el-table-column prop="record_id" label="ID" width="68" align="center" />
-        <el-table-column prop="occur_date" label="收支时间" width="148" sortable="custom" />
+        <el-table-column :label="receiptViewMode ? '到账日期' : '收支时间'" prop="occur_date" width="148" sortable="custom" />
         <el-table-column v-if="!embeddedMode" label="关联对象" min-width="240" show-overflow-tooltip>
           <template slot-scope="scope">{{ relationLabel(scope.row || {}) }}</template>
         </el-table-column>
@@ -186,7 +207,14 @@
             </el-tooltip>
           </template>
         </el-table-column>
-        <el-table-column label="收支类型" width="96" align="center">
+        <el-table-column v-if="!embeddedMode" label="回款归属" width="100" align="center">
+          <template slot-scope="scope">
+            <el-tag v-if="scope.row.receipt_type === 'contract'" size="mini" type="success" effect="plain">合同</el-tag>
+            <el-tag v-else-if="scope.row.receipt_type === 'customer'" size="mini" type="warning" effect="plain">客户</el-tag>
+            <span v-else>—</span>
+          </template>
+        </el-table-column>
+        <el-table-column v-if="!receiptViewMode" label="收支类型" width="96" align="center">
           <template slot-scope="scope">
             <el-tag :type="scope.row.direction === 'income' ? 'success' : 'danger'" size="mini" effect="plain">
               {{ scope.row.direction === 'income' ? '收入' : '支出' }}
@@ -200,7 +228,7 @@
             </span>
           </template>
         </el-table-column>
-        <el-table-column prop="amount" label="收支金额(元)" width="130" align="right">
+        <el-table-column :label="receiptViewMode ? '到账金额(元)' : '收支金额(元)'" prop="amount" width="130" align="right">
           <template slot-scope="scope">
             <span :class="{'income-amount': scope.row.direction === 'income', 'expense-amount': scope.row.direction === 'expense'}">
               {{ scope.row.direction === 'income' ? '+' : '-' }}{{ parseFloat(scope.row.amount || 0).toFixed(2) }}
@@ -217,11 +245,11 @@
         <el-table-column v-if="!embeddedMode" label="备注" min-width="220" show-overflow-tooltip>
           <template slot-scope="scope">{{ scope.row.remark || '-' }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="170" fixed="right" align="center">
+        <el-table-column :width="receiptViewMode ? 72 : 170" label="操作" fixed="right" align="center">
           <template slot-scope="scope">
             <el-button type="text" size="small" @click="viewRecord(scope.row)">查看</el-button>
-            <el-button :disabled="!recordAuth.update" type="text" size="small" @click="recordAuth.update && editRecord(scope.row)">编辑</el-button>
-            <el-button :disabled="!recordAuth.delete" type="text" size="small" style="color: #F56C6C" @click="recordAuth.delete && confirmDelete(scope.row)">删除</el-button>
+            <el-button v-if="!receiptViewMode" :disabled="!recordAuth.update" type="text" size="small" @click="recordAuth.update && editRecord(scope.row)">编辑</el-button>
+            <el-button v-if="!receiptViewMode" :disabled="!recordAuth.delete" type="text" size="small" style="color: #F56C6C" @click="recordAuth.delete && confirmDelete(scope.row)">删除</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -300,13 +328,19 @@
               </el-option-group>
             </el-select>
           </el-form-item>
-          <el-form-item label="关联类型">
+          <el-form-item v-if="!receiptMode" label="关联类型">
             <el-select v-model="dialog.form.rel_type" style="width: 100%" @change="handleRelTypeChange">
               <el-option
                 v-for="item in relationOptions"
                 :key="item.value"
                 :label="item.label"
                 :value="item.value" />
+            </el-select>
+          </el-form-item>
+          <el-form-item v-if="dialog.form.direction === 'income'" label="回款标记">
+            <el-select v-model="dialog.form.receipt_type" :clearable="!receiptMode" :placeholder="receiptMode ? '请选择回款对象' : '普通收入可不标记'" style="width: 100%" @change="handleReceiptTypeChange">
+              <el-option label="合同回款" value="contract" />
+              <el-option label="客户回款" value="customer" />
             </el-select>
           </el-form-item>
           <el-form-item v-if="dialog.form.rel_type !== 'none'" label="关联对象">
@@ -381,6 +415,7 @@ import {
   financeRecordSave,
   financeRecordUpdate,
   financeRecordDelete,
+  financeRecordConfirmReceipts,
   financeTypeIndex,
   financePaymentMethodIndex
 } from '@/api/finance'
@@ -424,11 +459,21 @@ export default {
       type: String,
       default: 'default',
       validator: value => ['default', 'embedded'].includes(value)
+    },
+    receiptType: {
+      type: String,
+      default: '',
+      validator: value => ['', 'all', 'contract', 'customer'].includes(value)
+    },
+    defaultIncome: {
+      type: Boolean,
+      default: false
     }
   },
   data() {
     return {
       records: [],
+      selectedRecordIds: [],
       page: 1,
       limit: 20,
       total: 0,
@@ -448,6 +493,8 @@ export default {
         direction: '',
         payment_method_id: '',
         dateRange: [],
+        keyword: '',
+        receipt_type: '',
         handler_user_id: '',
         orderBy: 'occur_date'
       },
@@ -455,6 +502,7 @@ export default {
       dialog: {
         visible: false,
         isView: false,
+        originalReceiptType: '',
         form: {
           customer_id: '',
           contract_id: '',
@@ -467,10 +515,12 @@ export default {
           handler_user_id: [],
           register_user_id: [],
           voucher: '',
-          remark: ''
+          remark: '',
+          receipt_type: ''
         },
         editingId: null
       },
+      receiptMode: false,
       recordLoading: false,
       recordError: '',
       customerOptions: [],
@@ -527,6 +577,9 @@ export default {
     },
     embeddedMode() {
       return this.displayMode === 'embedded'
+    },
+    receiptViewMode() {
+      return ['all', 'contract', 'customer'].includes(this.receiptType)
     },
     contextCustomerId() {
       const detail = this.customerDetail || {}
@@ -772,6 +825,8 @@ export default {
     this.loadPaymentMethods()
     this.applyDefaultUsers(true)
     this.filters.customer_id = this.customerId || ''
+    this.filters.receipt_type = this.receiptType || ''
+    if (this.defaultIncome) this.filters.direction = 'income'
     if (this.customerId) {
       this.dialog.form.customer_id = this.customerId
       this.dialog.form.rel_type = 'customer'
@@ -1049,6 +1104,12 @@ export default {
       if (this.filters.handler_user_id) {
         map.handler_user_id = String(this.filters.handler_user_id)
       }
+      if (this.filters.keyword) map.keyword = this.filters.keyword.trim()
+      if (this.receiptViewMode) {
+        map.receipt_type = this.receiptType
+      } else if (['all', 'contract', 'customer', 'none'].includes(this.filters.receipt_type)) {
+        map.receipt_type = this.filters.receipt_type
+      }
 
       const params = {
         page: this.page,
@@ -1080,6 +1141,30 @@ export default {
     handleSearch() {
       this.page = 1
       this.loadRecords()
+    },
+    handleRecordSelectionChange(rows) {
+      this.selectedRecordIds = (rows || []).map(row => row.record_id).filter(Boolean)
+    },
+    clearSelection() {
+      this.selectedRecordIds = []
+      if (this.$refs.recordTable) this.$refs.recordTable.clearSelection()
+    },
+    isConfirmableReceipt(row) {
+      return !!this.recordAuth.update && row.direction === 'income' && Number(row.amount || 0) > 0 &&
+        Number(row.contract_id || 0) > 0 && row.rel_type === 'contract' &&
+        !row.receivables_id && !['receivable', 'receivable_offset'].includes(row.rel_type) &&
+        (!row.receipt_type || row.receipt_type === 'none')
+    },
+    confirmSelectedReceipts() {
+      if (!this.selectedRecordIds.length) return
+      this.$confirm(`确认将所选 ${this.selectedRecordIds.length} 条流水关联为合同回款吗？`, '确认回款关联', { type: 'warning' })
+        .then(() => financeRecordConfirmReceipts({ ids: this.selectedRecordIds }))
+        .then(() => {
+          this.$message.success('回款关联已确认')
+          this.clearSelection()
+          this.loadRecords()
+        })
+        .catch(() => {})
     },
     handlePageChange(page) {
       this.page = page
@@ -1122,7 +1207,9 @@ export default {
     },
     openDialog(row) {
       this.dialog.isView = false
+      this.receiptMode = false
       if (row) {
+        this.dialog.originalReceiptType = row.receipt_type && row.receipt_type !== 'none' ? row.receipt_type : ''
         this.dialog.form = {
           customer_id: row.customer_id,
           contract_id: row.contract_id,
@@ -1136,12 +1223,14 @@ export default {
           register_user_id: row.register_user_id ? [{ id: row.register_user_id, realname: row.register_user_name || '' }] : [],
           payment_method_id: row.payment_method_id || '',
           voucher: row.voucher || '',
-          remark: row.remark || ''
+          remark: row.remark || '',
+          receipt_type: row.receipt_type && row.receipt_type !== 'none' ? row.receipt_type : ''
         }
         this.dialog.editingId = row.record_id
         // 闂傚倸鍊峰ù鍥х暦閻㈢绐楅柟鎵閸嬶繝寮堕崼姘珔缂佽翰鍊曡灃闁挎繂鎳庨弳鐐烘煕婵犲洦娑ч棁澶愭煟濡灝鐨虹紒顔肩墦瀹曠喖鏌″畝瀣М闁诡喒鏅犲畷锝嗗緞瀹€鈧崢顒勬⒒娴ｈ櫣甯涢悽顖滅磼閻樿櫕灏梺褰掓？缁€浣虹矆閸愵喗鐓冮柛婵嗗閺嗙偤鎮介柣鎰惈缁犳煡鏌涢弴鐐垫殾闂備礁鎲″ú妯肩矉閹烘垶顭堥崺鏍偂閻斿吋鐓熼柟浼村川婵犲倸鐏￠梻鍌欐祰濡椼劎绮堟担铏圭煋闁荤喐澹嗛弳锕€鈹戦崒婊冩健閺屽秹鍩℃担鍛婃闂侀潧楠忕槐鏇犵不妤ｅ啯鍊垫繛鎴炵懆閸嬫劙鎮＄紓鍌氬€烽梽宥夊礉韫囨稑纾婚柟浼村礆閹烘鈷戠紒瀣濠€鎵磼鐎ｎ偄鐏︾紒杞扮矙瀹曘劍绻濋崒娆愮潖闂傚倷鐒﹂惇褰掑垂婵犳艾鏋侀柟闂寸劍閸嬪倸霉閿濆懏璐＄紒鐘荤畺閹鎮介棃娑欐珖闂傚倷绶氬缁樹繆閸モ晛鍨?
         this.voucherFileList = this.parseVoucherFilesForUpload(row.voucher)
       } else {
+        this.dialog.originalReceiptType = ''
         this.resetDialogForm()
         this.dialog.editingId = null
         this.voucherFileList = []
@@ -1149,6 +1238,28 @@ export default {
       this.$nextTick(() => {
         this.dialog.visible = true
       })
+    },
+    openReceiptDialog() {
+      this.openDialog()
+      this.receiptMode = true
+      this.dialog.form.direction = 'income'
+      this.dialog.form.rel_type = 'contract'
+      this.dialog.form.receipt_type = 'contract'
+      this.dialog.form.customer_id = ''
+      this.dialog.form.business_id = ''
+    },
+    handleReceiptTypeChange(value) {
+      if (!value) return
+      this.dialog.form.rel_type = value
+      if (value === 'contract') {
+        this.dialog.form.contract_id = this.contractId || ''
+        this.dialog.form.customer_id = ''
+        this.dialog.form.business_id = ''
+      } else {
+        this.dialog.form.contract_id = ''
+        this.dialog.form.customer_id = this.customerId || ''
+        this.dialog.form.business_id = ''
+      }
     },
     /**
      * 闂傚倸鍊峰ù鍥х暦閻㈢绐楅柟鎵閸嬶繝寮堕崼姘珔缂佽翰鍊曡灃闁挎繂鎳庨弳鐐烘煕婵犲洦娑ч棁澶愭煟濡灝鐨虹紒顔肩墦瀹曠喖鏌″畝瀣М闁诡喒鏅犲畷锝嗗緞瀹€鈧崢顒勬⒒娴ｈ櫣甯涢悽顖滅磼閻樿櫕灏梺褰掓？缁€浣虹矆閸愵喗鐓冮柛婵嗗閺嗙偤鎮介柣鎰惈缁犳煡鏌涢弴銏犵闁革箓骞夐幘顔肩闂佸摜濮靛ú婊呮閹捐纾兼繛鍡樺灥婵′粙鏌ｆ惔顖滄偧婵″弶鍔栫€佃偐鈧稒锚娴狀參姊洪崫鍕窛闁稿鍋涢埢搴ㄥ箣閻樼數鍘┑鐘灱閸╂牠宕濋弽顓炵９缂備焦眉缁诲棝姊洪悡搴㈠姇閺嶎偅宕叉繛鎴炴皑閺佹悂宕崘銊㈡斀闁绘劖褰冩繛鎻掝嚟鐟欏嫭绀€缂傚秴锕濠氭晲婢跺鈧兘鎮楅棃娑欏暈闁告帗鐩鐑樻姜閹殿喕鑳剁划鏃堟偡閹殿喗娈炬繝闈涘€婚崸妤佺厓闁宠桨绀侀弳鐐烘煏韫囥儳纾跨紒鐘荤畺閹鈽夊▎鎺戜汗闁绘挻绻濋棃娑欘殔閻楀繘鎮鹃棃娑掓斀闁斥晛鍟亸锔锯偓瑙勬礃閻撳海浠涚紒鍌涘笧閿濆洨鐭嗛柛宀€鍋為悡鏇㈢叓閸ャ劍灏垫慨锝囧仱閺岋紕鈧綁鎮у鍛潟闁规儳顕悷褰掓⒑瑜版帗鐓熼幖娣妽濞懷囨煙
@@ -1300,7 +1411,11 @@ export default {
           return false
         }
         const payload = { ...this.dialog.form }
-        if (this.customerId) {
+        if (!payload.receipt_type) {
+          if (this.dialog.editingId && this.dialog.originalReceiptType) payload.receipt_type = 'none'
+          else delete payload.receipt_type
+        }
+        if (this.customerId && (!this.receiptMode || payload.receipt_type === 'customer')) {
           payload.customer_id = this.customerId
           payload.rel_type = 'customer'
         }
@@ -1360,7 +1475,9 @@ export default {
       this.filters.customer_id = this.customerId || ''
       this.filters.rel_type = ''
       this.filters.type_ids = []
-      this.filters.direction = ''
+      this.filters.direction = this.defaultIncome ? 'income' : ''
+      this.filters.keyword = ''
+      this.filters.receipt_type = this.receiptType || ''
       this.filters.payment_method_id = ''
       this.filters.dateRange = this.getInitialFilterDateRange()
       this.filters.orderBy = 'occur_date'
@@ -1492,6 +1609,7 @@ export default {
      * 婵犵數濮烽弫鍛婃叏娴兼潙鍨傞柣鎾崇岸閺嬫牗绻涢幋鐐殿暡鐎光偓閹间礁钃熼柣鏂跨殱閺€浠嬫煟濡搫绾ч柟鍏煎姈娣囧﹥鎱ㄥΔ鍛摕闁挎繂顦伴崑鍕煕濠靛棗顏柛娑氬閻熸壋鏀介柣妯虹－瀹ュ鍋傞柡鍥╁枔缁犻箖鏌涢埄鍏狀亪宕㈣濮婅櫣鎷犻弻銉︽倐閹ê顫濋懜闈涗簵闂佽法鍠撴慨鎾几娴ｅ搫绠嶉崕閬嶅箠閹版澘姹查柛鈩冪⊕閻撴洟鏌熼幍铏珔濠德ゆ闇夐柣鎾虫捣閹界娀鏌ｉ幘瀛樼闁哄矉绻濆畷鎺戔攽閸パ呯シ闂傚倸鍊烽悞锕傛儑瑜版帒绀夐幖娣妼缁愭鏌″畵顔兼处閳锋垿鏌涘┑鍡楊仼闂佽绻堥崕鐢稿蓟閿濆棙鍎熼柕鍫濇噹閹偟绱?     */
     handleDirectionChange() {
       this.dialog.form.type_id = ''
+      if (this.dialog.form.direction !== 'income') this.dialog.form.receipt_type = ''
     }
   }
 }

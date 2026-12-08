@@ -29,6 +29,20 @@
           </flexbox>
         </div>
 
+        <div v-for="(group, groupIndex) in secondaryGroups" :key="`group-${groupIndex}`" class="nav-section">
+          <div class="nav-section__title">{{ group.title }}</div>
+          <flexbox class="nav-section__content" wrap="wrap">
+            <div
+              v-for="(item, index) in group.items"
+              :key="`secondary-${index}`"
+              class="nav-section-item"
+              @click="selectClick(item)">
+              <div class="nav-section-item__icon"><i :class="item.icon" /></div>
+              <div class="nav-section-item__label">{{ item.title }}</div>
+            </div>
+          </flexbox>
+        </div>
+
         <div class="nav-section">
           <div class="nav-section__title">置顶应用<span class="nav-section__tips">（最多可设置8个置顶应用，可通过拖拽进行排列）</span>
             <el-button v-if="isEdit" type="primary" @click="saveClick">保存</el-button>
@@ -66,6 +80,12 @@ import { mapGetters } from 'vuex'
 import { getMaxIndex } from '@/utils/index'
 import Draggable from 'vuedraggable'
 
+function hasGrantedPermission(value) {
+  if (value === true || value === 1) return true
+  if (!value || typeof value !== 'object') return false
+  return Object.keys(value).some(key => hasGrantedPermission(value[key]))
+}
+
 export default {
   // 模块管理
   name: 'NavManager',
@@ -93,6 +113,8 @@ export default {
       'manage',
       'oa',
       'project',
+      'allAuth',
+      'crmRouters',
       'headerModule'
     ]),
 
@@ -108,56 +130,67 @@ export default {
       return this.topList.map(item => item.module)
     },
 
+    hasCrmWorkbench() {
+      return this.crm && Object.keys(this.crm)
+        .some(key => key !== 'followRecord' && hasGrantedPermission(this.crm[key]))
+    },
+
+    workbenchPath() {
+      if (this.hasCrmWorkbench) return '/crm/workbench'
+      if (this.oa && this.oa.taskExamine) return '/taskExamine/examine-index/my'
+      if (this.oa && this.oa.log) return '/workLog'
+      return ''
+    },
+
+    crmEntryPath() {
+      if (this.crm && this.crm.customer && this.crm.customer.index) return '/crm/customer'
+      for (const group of this.crmRouters || []) {
+        if (group.hidden || group.ignore || !group.children) continue
+        const child = group.children.find(item => !item.hidden && !item.ignore && item.path && item.path !== 'workbench')
+        if (child) return `${group.path}/${child.path}`.replace(/\/{2,}/g, '/')
+      }
+      if (this.crm && this.crm.followRecord && this.crm.followRecord.read) return '/crm/follow'
+      return '/crm'
+    },
+
+    secondaryGroups() {
+      const groups = []
+      const workbenchItems = []
+      if (this.oa && this.oa.taskExamine) {
+        workbenchItems.push({ title: '审批中心', module: 'workbench', path: '/taskExamine/examine-index/my', icon: 'wk wk-office' })
+      }
+      if (this.oa && this.oa.log) {
+        workbenchItems.push({ title: '工作日志', module: 'workbench', path: '/workLog', icon: 'wk wk-log' })
+      }
+      if (workbenchItems.length) groups.push({ title: '工作台', items: workbenchItems })
+      if (this.crm && this.crm.followRecord && this.crm.followRecord.read) {
+        groups.push({ title: '客户经营', items: [{ title: '跟进记录', module: 'crm', path: '/crm/follow', icon: 'wk wk-message' }] })
+      }
+      if (this.oa && this.oa.book && this.oa.book.index) {
+        groups.push({ title: '其他应用', items: [{ title: '通讯录', module: 'book', path: '/addressBook', icon: 'wk wk-address-book' }] })
+      }
+      return groups
+    },
+
     allItemsObj() {
       var tempsItems = {}
-      if (this.crm) {
+      if (this.workbenchPath) {
         tempsItems.workbench = {
           title: '工作台',
           type: 0,
           module: 'workbench',
-          path: '/crm/workbench',
+          path: this.workbenchPath,
           icon: 'wk wk-workbench',
           fontSize: '17px'
         }
+      }
+      if (this.crm) {
         tempsItems.crm = {
           title: '客户经营',
           type: 1,
           module: 'crm',
-          path: '/crm/customer',
+          path: this.crmEntryPath,
           icon: 'wk wk-customer',
-          fontSize: '17px'
-        }
-      }
-
-      if (this.oa && this.oa.taskExamine) {
-        tempsItems.taskExamine = {
-          title: '审批办公',
-          type: 4,
-          module: 'taskExamine',
-          path: '/taskExamine/examine-index/my',
-          icon: 'wk wk-office',
-          fontSize: '16px'
-        }
-      }
-
-      if (this.oa && this.oa.log) {
-        tempsItems.log = {
-          title: '日志',
-          type: 3,
-          module: 'log',
-          path: '/workLog',
-          icon: 'wk wk-log',
-          fontSize: '17px'
-        }
-      }
-
-      if (this.oa && this.oa.book && this.oa.book.index) {
-        tempsItems.book = {
-          title: '通讯录',
-          type: 6,
-          module: 'book',
-          path: '/addressBook',
-          icon: 'wk wk-address-book',
           fontSize: '17px'
         }
       }
@@ -168,6 +201,14 @@ export default {
           type: 2,
           module: 'project',
           path: '/project/workbench',
+          icon: 'wk wk-project',
+          fontSize: '15px'
+        }
+      } else if (this.allAuth && this.allAuth.serverInventory && this.allAuth.serverInventory.index) {
+        tempsItems.project = {
+          title: '服务器台账',
+          module: 'project',
+          path: '/project/server',
           icon: 'wk wk-project',
           fontSize: '15px'
         }
@@ -230,6 +271,11 @@ export default {
             allList.push(menu)
           }
         }
+        if (allList.length === 0) {
+          for (const key in this.allItemsObj) {
+            if (allList.length < 8) allList.push(this.allItemsObj[key])
+          }
+        }
         this.topList = allList
       } else {
         const allList = []
@@ -237,6 +283,15 @@ export default {
           if (allList.length < 8) {
             allList.push(this.allItemsObj[key])
           }
+        }
+        if (allList.length === 0 && this.secondaryGroups.length) {
+          const firstSecondary = this.secondaryGroups[0].items[0]
+          allList.push({
+            title: '工作台',
+            module: 'workbench',
+            path: firstSecondary.path,
+            icon: 'wk wk-workbench'
+          })
         }
         this.topList = allList
       }

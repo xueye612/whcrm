@@ -37,14 +37,38 @@ class FinanceRecord extends Common
         return in_array($column, $this->getTableFields());
     }
 
+    public function supportsReceiptType()
+    {
+        return $this->hasColumn('receipt_type');
+    }
+
     public function getDataList($request)
     {
+        // The controller injects this from the authenticated session. Capture it
+        // before fmtRequest reshapes the request into pagination/map fields.
+        $userId = is_array($request) && isset($request['user_id']) ? (int)$request['user_id'] : 0;
+        // fmtRequest writes its input to the application log; avoid persisting
+        // free-form finance search terms there while preserving normal filters.
+        $rawKeyword = '';
+        if (is_array($request)) {
+            $sourceMap = $request['map'] ?? $request;
+            if (is_string($sourceMap)) $sourceMap = json_decode($sourceMap, true) ?: [];
+            if (is_array($sourceMap) && isset($sourceMap['keyword'])) $rawKeyword = trim((string)$sourceMap['keyword']);
+            if ($rawKeyword !== '') {
+                if (isset($request['map']) && is_array($request['map'])) $request['map']['keyword'] = '[redacted]';
+                elseif (isset($request['map']) && is_string($request['map'])) {
+                    $safeMap = json_decode($request['map'], true);
+                    if (is_array($safeMap)) { $safeMap['keyword'] = '[redacted]'; $request['map'] = json_encode($safeMap); }
+                } else $request['keyword'] = '[redacted]';
+            }
+        }
         $request = $this->fmtRequest($request);
         $map = $request['map'] ?: [];
+        if (is_string($map)) $map = json_decode($map, true) ?: [];
+        if (!is_array($map)) $map = [];
+        if ($rawKeyword !== '') $map['keyword'] = $rawKeyword;
         $map = $this->normalizeRequestMap($map, $request);
 
-        $userId = isset($request['user_id']) ? (int)$request['user_id'] : 0;
-        
         // debug logs removed
         
         $hasBusiness = $this->hasColumn('business_id');
@@ -135,8 +159,22 @@ class FinanceRecord extends Common
                 $where['record.occur_date'] = ['elt', $map['end_date']];
             }
         }
-        if (!empty($map['keyword'])) {
-            $where['record.remark'] = ['like', '%' . $map['keyword'] . '%'];
+        if (isset($map['keyword'])) {
+            $keyword = trim((string)$map['keyword']);
+            if ($keyword !== '') {
+                $literalKeyword = str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $keyword);
+                $where['record.remark'] = ['like', '%' . $literalKeyword . '%'];
+            }
+        }
+        if ($this->hasColumn('receipt_type')) {
+            $receiptType = isset($map['receipt_type']) ? trim((string)$map['receipt_type']) : '';
+            if (in_array($receiptType, ['contract', 'customer', 'none'], true)) {
+                $where['record.receipt_type'] = $receiptType;
+            } elseif ($receiptType === 'all') {
+                $where['record.receipt_type'] = ['in', ['contract', 'customer']];
+            }
+        } elseif (isset($map['receipt_type']) && in_array(trim((string)$map['receipt_type']), ['all', 'contract', 'customer', 'none'], true)) {
+            throw new \RuntimeException('当前数据库未执行回款标记升级，请先应用 20261207_finance_receipt_forward.sql');
         }
         if (!empty($map['min_amount']) || !empty($map['max_amount'])) {
             if (!empty($map['min_amount']) && !empty($map['max_amount'])) {
@@ -179,13 +217,17 @@ class FinanceRecord extends Common
             ->join('__CRM_CONTRACT__ contract', 'record.contract_id = contract.contract_id', 'LEFT')
             ->join('__ADMIN_USER__ handler', 'record.handler_user_id = handler.id', 'LEFT')
             ->join('__ADMIN_USER__ creator', 'record.create_user_id = creator.id', 'LEFT')
-            ->join('__ADMIN_USER__ register', 'record.register_user_id = register.id', 'LEFT')
             ->join('__FINANCE_PAYMENT_METHOD__ payment', 'record.payment_method_id = payment.method_id', 'LEFT');
+        if ($this->hasColumn('register_user_id')) {
+            $query->join('__ADMIN_USER__ register', 'record.register_user_id = register.id', 'LEFT');
+        }
 
         // 始终JOIN business表以确保business_name字段可用
         $query->join('__CRM_BUSINESS__ business', 'record.business_id = business.business_id', 'LEFT');
 
-        $fields = 'record.*,type.name as type_name,type.direction as type_direction,customer.name as customer_name,contract.num as contract_num,contract.name as contract_name,handler.realname as handler_user_name,creator.realname as create_user_name,register.realname as register_user_name,payment.name as payment_method_name';
+        $fields = 'record.*,type.name as type_name,type.direction as type_direction,customer.name as customer_name,contract.num as contract_num,contract.name as contract_name,handler.realname as handler_user_name,creator.realname as create_user_name,payment.name as payment_method_name';
+        if ($this->hasColumn('register_user_id')) $fields .= ',register.realname as register_user_name';
+        else $fields .= ",'' as register_user_name";
         $fields .= ',business.name as business_name';
         if ($hasRelType) {
             $fields .= ',record.rel_type';
@@ -246,6 +288,7 @@ class FinanceRecord extends Common
         // debug logs removed
 
         foreach ($list as &$item) {
+            $item['receipt_type'] = isset($item['receipt_type']) && in_array($item['receipt_type'], ['contract', 'customer'], true) ? $item['receipt_type'] : 'none';
             $item['create_time'] = !empty($item['create_time']) ? date('Y-m-d H:i:s', $item['create_time']) : null;
             $item['update_time'] = !empty($item['update_time']) ? date('Y-m-d H:i:s', $item['update_time']) : null;
         }
@@ -275,10 +318,14 @@ class FinanceRecord extends Common
             ->join('__FINANCE_TYPE__ type', 'record.type_id = type.type_id', 'LEFT')
             ->join('__CRM_CUSTOMER__ customer', 'record.customer_id = customer.customer_id', 'LEFT')
             ->join('__CRM_CONTRACT__ contract', 'record.contract_id = contract.contract_id', 'LEFT')
-            ->join('__ADMIN_USER__ handler', 'record.handler_user_id = handler.id', 'LEFT')
-            ->join('__ADMIN_USER__ register', 'record.register_user_id = register.id', 'LEFT');
+            ->join('__ADMIN_USER__ handler', 'record.handler_user_id = handler.id', 'LEFT');
+        if ($this->hasColumn('register_user_id')) {
+            $query->join('__ADMIN_USER__ register', 'record.register_user_id = register.id', 'LEFT');
+        }
 
-        $fields = 'record.*,type.name as type_name,customer.name as customer_name,contract.num as contract_num,contract.name as contract_name,handler.realname as handler_user_name,register.realname as register_user_name';
+        $fields = 'record.*,type.name as type_name,customer.name as customer_name,contract.num as contract_num,contract.name as contract_name,handler.realname as handler_user_name';
+        if ($this->hasColumn('register_user_id')) $fields .= ',register.realname as register_user_name';
+        else $fields .= ",'' as register_user_name";
         if ($hasBusiness) {
             $query->join('__CRM_BUSINESS__ business', 'record.business_id = business.business_id', 'LEFT');
             $fields .= ',business.name as business_name';
@@ -298,6 +345,7 @@ class FinanceRecord extends Common
 
         $data['create_time'] = !empty($data['create_time']) ? date('Y-m-d H:i:s', $data['create_time']) : null;
         $data['update_time'] = !empty($data['update_time']) ? date('Y-m-d H:i:s', $data['update_time']) : null;
+        $data['receipt_type'] = isset($data['receipt_type']) && in_array($data['receipt_type'], ['contract', 'customer'], true) ? $data['receipt_type'] : 'none';
 
         return $data;
     }
@@ -476,6 +524,9 @@ class FinanceRecord extends Common
         }
         if (!isset($map['direction']) && isset($request['direction']) && $request['direction'] !== '') {
             $map['direction'] = $request['direction'];
+        }
+        if (isset($map['keyword'])) {
+            $map['keyword'] = trim((string)$map['keyword']);
         }
         $direction = $this->normalizeDirection($map['direction'] ?? '');
         if ($direction) {

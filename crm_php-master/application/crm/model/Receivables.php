@@ -968,12 +968,24 @@ class Receivables extends Common
      */
     public function getMoneyByContractId($contract_id)
     {
-        $doneMoney = $this->where(['contract_id' => $contract_id, 'check_status' => 2])->sum('money');
+        $doneMoney = (float)$this->where(['contract_id' => $contract_id, 'check_status' => 2])->sum('money');
+        // Explicitly marked manual finance income complements the approved
+        // receivables table. Auto-generated finance records remain receipt_type=none.
+        try {
+            $fields = Db::name('finance_record')->getTableInfo('', 'fields');
+            if (in_array('receipt_type', (array)$fields, true)) {
+                $manualMoney = Db::name('finance_record')->where('contract_id', (int)$contract_id)
+                    ->where('direction', 'income')->where('receipt_type', 'contract')->sum('amount');
+                $doneMoney += (float)$manualMoney;
+            }
+        } catch (\Throwable $e) {
+            // Older databases without the forward migration retain legacy totals.
+        }
         $contractMoney = db('crm_contract')->where(['contract_id' => $contract_id])->value('money');
-        $unMoney = $contractMoney - $doneMoney;
-        $data['doneMoney'] = $doneMoney ?: '0.00';
-        $data['unMoney'] = (int)$unMoney > 0 ? (int)$unMoney : '0.00';
-        $data['contractMoney'] = $contractMoney ?: '0.00';
+        $unMoney = max(0, (float)$contractMoney - $doneMoney);
+        $data['doneMoney'] = number_format($doneMoney, 2, '.', '');
+        $data['unMoney'] = number_format($unMoney, 2, '.', '');
+        $data['contractMoney'] = number_format((float)$contractMoney, 2, '.', '');
         return $data;
     }
 

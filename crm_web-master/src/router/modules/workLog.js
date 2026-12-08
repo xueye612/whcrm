@@ -60,16 +60,12 @@ export default [
     }]
   },
   {
-    ...layout(false, {
+    path: '/workLog/follow',
+    redirect: '/crm/follow',
+    hidden: true,
+    meta: {
+      requiresAuth: true,
       permissions: ['crm', 'followRecord', 'read']
-    }),
-    children: [{
-      path: 'follow',
-      component: () => import('@/views/workLog/FollowIndex'),
-      meta: {
-        title: '跟进记录',
-        icon: 'message'
-      }
-    }]
+    }
   }
 ]

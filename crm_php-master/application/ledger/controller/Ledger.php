@@ -117,7 +117,10 @@ class Ledger extends ApiCommon
         }
         $param['handler_user_id'] = $this->normalizeUserId($param['handler_user_id'] ?? 0);
         if (empty($param['handler_user_id'])) {
-            $param['handler_user_id'] = $userInfo['id'];
+            return resultArray(['error' => '请选择处理人']);
+        }
+        if (!$this->isActiveEmployee($param['register_user_id']) || !$this->isActiveEmployee($param['handler_user_id'])) {
+            return resultArray(['error' => '登记人和处理人必须为启用员工']);
         }
 
         if (!empty($param['register_time']) && !is_numeric($param['register_time'])) {
@@ -238,18 +241,24 @@ class Ledger extends ApiCommon
 
         if (array_key_exists('register_user_id', $param)) {
             $normalizedRegisterId = $this->normalizeUserId($param['register_user_id']);
-            if ($normalizedRegisterId) {
-                $param['register_user_id'] = $normalizedRegisterId;
-            } else {
+            $oldRegisterId = (int)($oldData['register_user_id'] ?? 0);
+            if (!$normalizedRegisterId || $normalizedRegisterId === $oldRegisterId) {
                 unset($param['register_user_id']);
+            } elseif (!$this->isActiveEmployee($normalizedRegisterId)) {
+                return resultArray(['error' => '登记人必须为启用员工']);
+            } else {
+                $param['register_user_id'] = $normalizedRegisterId;
             }
         }
         if (array_key_exists('handler_user_id', $param)) {
             $normalizedHandlerId = $this->normalizeUserId($param['handler_user_id']);
-            if ($normalizedHandlerId) {
-                $param['handler_user_id'] = $normalizedHandlerId;
-            } else {
+            $oldHandlerId = (int)($oldData['handler_user_id'] ?? 0);
+            if (!$normalizedHandlerId || $normalizedHandlerId === $oldHandlerId) {
                 unset($param['handler_user_id']);
+            } elseif (!$this->isActiveEmployee($normalizedHandlerId)) {
+                return resultArray(['error' => '处理人必须为启用员工']);
+            } else {
+                $param['handler_user_id'] = $normalizedHandlerId;
             }
         }
         if (array_key_exists('register_time', $param)) {
@@ -807,7 +816,9 @@ class Ledger extends ApiCommon
             }
         }
 
-        if (array_key_exists('handler_user_id', $changedParam)) {
+        $handlerChanged = array_key_exists('handler_user_id', $changedParam)
+            && (int)($oldData['handler_user_id'] ?? 0) !== (int)($mergedData['handler_user_id'] ?? 0);
+        if ($handlerChanged) {
             $mainUserId = (int)($mergedData['handler_user_id'] ?? 0);
             if ($mainUserId > 0 && $mainUserId !== (int)($task['main_user_id'] ?? 0)) {
                 $updateData['main_user_id'] = $mainUserId;
@@ -998,6 +1009,11 @@ class Ledger extends ApiCommon
             return (int)$first;
         }
         return (int)$value;
+    }
+
+    protected function isActiveEmployee($userId)
+    {
+        return (int)Db::name('admin_user')->where(['id' => (int)$userId, 'status' => 1, 'type' => 1])->count() > 0;
     }
 
     protected function sanitizeRichText($html)

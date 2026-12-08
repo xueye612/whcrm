@@ -249,6 +249,20 @@ class Contract extends Common
         # 扩展数据
         $extraData = [];
         $contract_id_list = !empty($list) ? array_column($list, 'contract_id') : [];
+        $manualReceiptTotals = [];
+        if ($contract_id_list) {
+            try {
+                $financeFields = Db::name('finance_record')->getTableInfo('', 'fields');
+                if (in_array('receipt_type', (array)$financeFields, true)) {
+                    $receiptRows = Db::name('finance_record')->whereIn('contract_id', $contract_id_list)
+                        ->where('direction', 'income')->where('receipt_type', 'contract')
+                        ->field('contract_id,SUM(amount) AS amount')->group('contract_id')->select();
+                    foreach ($receiptRows as $receiptRow) $manualReceiptTotals[(int)$receiptRow['contract_id']] = (float)$receiptRow['amount'];
+                }
+            } catch (\Throwable $e) {
+                // Legacy schema: the approved receivables total remains available.
+            }
+        }
         $extraList = db('crm_contract_data')->whereIn('contract_id', $contract_id_list)->select();
         foreach ($extraList AS $key => $value) {
             $extraData[$value['contract_id']][$value['field']] = $value['content'];
@@ -332,10 +346,12 @@ class Contract extends Common
         	$list[$k]['contacts_id_info']['name'] = $v['contacts_name'];
 
             $list[$k]['check_status_info'] = $this->statusArr[$v['check_status']];
-        	$moneyInfo = [];
-        	$moneyInfo = $receivablesModel->getMoneyByContractId($v['contract_id']);
-        	$list[$k]['unMoney'] = $moneyInfo['doneMoney'] ? : '0.00';
-        	if ($list[$k]['un_money'] < 0) $list[$k]['un_money'] = '0.00';
+            $manualReceived = $manualReceiptTotals[(int)$v['contract_id']] ?? 0;
+            $legacyReceived = (float)($v['done_money'] ?? 0);
+            $receivedTotal = $legacyReceived + $manualReceived;
+            $list[$k]['done_money'] = number_format($receivedTotal, 2, '.', '');
+            $list[$k]['un_money'] = number_format(max(0, (float)$v['money'] - $receivedTotal), 2, '.', '');
+            $list[$k]['unMoney'] = number_format($receivedTotal, 2, '.', '');
 			$planInfo = [];
 			$planInfo = db('crm_receivables_plan')->where(['contract_id' => $v['contract_id']])->find();
 			$list[$k]['receivables_id'] = $planInfo['receivables_id'] ? : '';
@@ -413,7 +429,7 @@ class Contract extends Common
             ->join('__CRM_BUSINESS__ business','contract.business_id = business.business_id','LEFT')
             ->join('__CRM_CONTACTS__ contacts','contract.contacts_id = contacts.contacts_id','LEFT')
             ->join('__CRM_RECEIVABLES__ receivables','receivables.contract_id = contract.contract_id','LEFT')
-            ->where('contract.check_status', 2)
+            ->where('contract.check_status', 'in', [2, 7])
             ->where($map)
             ->where($partMap)
             ->where($authMap)
@@ -433,6 +449,25 @@ class Contract extends Common
                 'contractMoney'    => $value['contractMoney'],
                 'receivablesMoney' => $value['receivablesStatus'] == 2 ? $value['receivablesMoney'] : 0,
             ];
+        }
+
+        // Add explicitly marked manual finance receipts in one grouped query.
+        // Auto-generated receivable records and offsets stay unmarked and are
+        // represented only by the approved crm_receivables rows above.
+        try {
+            $financeFields = Db::name('finance_record')->getTableInfo('', 'fields');
+            $contractIds = array_keys($result);
+            if ($contractIds && in_array('receipt_type', (array)$financeFields, true)) {
+                $receiptRows = Db::name('finance_record')->whereIn('contract_id', $contractIds)
+                    ->where('direction', 'income')->where('receipt_type', 'contract')
+                    ->field('contract_id,SUM(amount) AS amount')->group('contract_id')->select();
+                foreach ($receiptRows as $receiptRow) {
+                    $contractId = (int)$receiptRow['contract_id'];
+                    if (isset($result[$contractId])) $result[$contractId]['receivablesMoney'] += (float)$receiptRow['amount'];
+                }
+            }
+        } catch (\Throwable $e) {
+            // Legacy schema keeps the existing receivables-only totals.
         }
 
         # 统计各金额总和

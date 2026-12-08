@@ -583,6 +583,10 @@ class TaskNotifyQueue
             return $this->markCanceled($event, $token, '任务不存在或已删除');
         }
 
+        if ($event['event_type'] === self::EVENT_CREATE && (int)$task['is_archive'] === 1) {
+            return $this->markCanceled($event, $token, '任务已归档');
+        }
+
         if ($event['event_type'] === self::EVENT_TIMEOUT) {
             if ((int)$task['status'] === 5) {
                 return $this->markCanceled($event, $token, '任务已完成');

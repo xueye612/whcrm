@@ -32,6 +32,21 @@ export default [
       permissions: ['crm']
     }),
     children: [{
+      path: 'follow',
+      component: () => import('@/views/workLog/FollowIndex'),
+      meta: {
+        title: '跟进记录',
+        icon: 'message',
+        requiresAuth: true,
+        permissions: ['crm', 'followRecord', 'read']
+      }
+    }]
+  },
+  {
+    ...layout({
+      permissions: ['crm']
+    }),
+    children: [{
       path: 'message', // 待办事项
       component: () => import('@/views/crm/message'),
       meta: {
@@ -109,14 +124,23 @@ export default [
   },
   {
     ...layout({
-      permissions: ['crm', 'receivables', 'index']
+      permissionList: [
+        ['crm', 'receivables', 'index'],
+        ['finance', 'record', 'index']
+      ]
     }),
+    hidden: true,
     children: [{
       path: 'receivables', // 回款列表
       component: () => import('@/views/crm/receivables'),
       meta: {
         title: '回款',
-        icon: 'receivables'
+        icon: 'receivables',
+        requiresAuth: true,
+        permissionList: [
+          ['crm', 'receivables', 'index'],
+          ['finance', 'record', 'index']
+        ]
       }
     }]
   },
