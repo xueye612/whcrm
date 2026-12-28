@@ -11,6 +11,8 @@
  *   - 无关联（公司类型）记录非管理员不可编辑；
  *   - isRelationTargetEditable 对目标对象执行同等编辑授权校验；
  *   - isRecordAccessible（读/删除口径）不受影响：只读可见成员仍可见（可读/删口径未放开删除）。
+ *   - fullFinanceViewUsernames 命中账号（如 18668960636）默认可见全部收支（含无关联公司流水），
+ *     但可见不等于可编辑，编辑口径不变。
  *
  * 前置：可选环境变量 CRM_TEST_DB_*；夹具在外层事务内创建并回滚。
  */
@@ -179,6 +181,29 @@ try {
     fCheck($model->isRecordAccessible($r1, $uRo) === true, '只读+财务成员仍可见（读口径不变）');
     fCheck($model->isRecordEditable($r1, $uRo) === false, '可见不等于可编辑（删除口径未放开）');
     fCheck($model->isRecordAccessible($r1, $uPlain) === false, '无关成员不可见');
+
+    // ===== 全量可见账号（fullFinanceViewUsernames）=====
+    // 登录名命中配置清单的账号默认可见全部收支（含无关联公司流水），编辑口径不变。
+    $uFull = (int)Db::name('admin_user')->insertGetId([
+        'username' => '18668960636',
+        'password' => 'x', 'salt' => 'x',
+        'realname' => '财务全量可见',
+        'status' => 1, 'type' => 1, 'create_time' => $now,
+    ]);
+    fCheck($model->isRecordAccessible($r3, $uFull) === true, '全量可见账号：无关联（公司类型）记录可见');
+    fCheck($model->isRecordAccessible($r1, $uFull) === true, '全量可见账号：他人合同记录可见');
+    fCheck($model->isRecordEditable($r3, $uFull) === false, '全量可见账号：可见不等于可编辑（编辑口径不变）');
+    fCheck($model->isRecordAccessible($r3, $uPlain) === false, '普通账号：无关联记录仍不可见（对照）');
+    $fullList = $model->getDataList([
+        'user_id' => $uFull, 'limit' => 50,
+        'map' => ['keyword' => $marker],
+    ]);
+    fCheck((int)$fullList['dataCount'] === 3, '全量可见账号：列表包含全部三条（含无关联）');
+    $plainList = $model->getDataList([
+        'user_id' => $uPlain, 'limit' => 50,
+        'map' => ['keyword' => $marker],
+    ]);
+    fCheck((int)$plainList['dataCount'] === 0, '普通账号：无任何关联与团队权限时列表为空（对照）');
 
     // ===== 控制器层正反例（反射注入 param/userInfo，跳过登录态，数据范围真实计算）=====
     // CLI 下 model() 助手按当前模块解析类名，先固定为 finance 模块

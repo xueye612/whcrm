@@ -1147,6 +1147,7 @@ export default {
         limit: 100,
         customer_id: cid,
         check_status: 2,
+        is_ledger_filter: 1,
         order_field: 'start_time',
         order_type: 'desc',
         search: keyword || ''

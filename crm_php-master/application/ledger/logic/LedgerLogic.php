@@ -31,48 +31,18 @@ class LedgerLogic
         return '';
     }
 
+    /**
+     * 台账关联合同可达性校验。
+     * 台账全员可见（2026-12 需求）：不再按负责人/团队划分权限，仅校验合同存在。
+     */
     public function assertContractAccessible($contractId, $userId)
     {
         $contractId = (int)$contractId;
-        $userId = (int)$userId;
-        if ($contractId <= 0 || $userId <= 0) {
+        if ($contractId <= 0) {
             return '合同不存在';
         }
-        if ($this->isAdminUser($userId)) {
-            return '';
-        }
-
-        $contract = db('crm_contract')->where('contract_id', $contractId)->field('contract_id,owner_user_id')->find();
-        if (!$contract) {
-            return '合同不存在';
-        }
-        if ((int)$contract['owner_user_id'] === $userId) {
-            return '';
-        }
-
-        $teamTable = Db::getConfig('prefix') . 'crm_team';
-        $inTeam = Db::table($teamTable)
-            ->where('team_user_id', $userId)
-            ->where('types', 4)
-            ->where('target_id', $contractId)
-            ->count();
-        if ($inTeam > 0) {
-            return '';
-        }
-
-        $customerId = (int)db('crm_contract')->where('contract_id', $contractId)->value('customer_id');
-        if ($customerId > 0) {
-            $inCustomerTeam = Db::table($teamTable)
-                ->where('team_user_id', $userId)
-                ->where('types', 1)
-                ->where('target_id', $customerId)
-                ->count();
-            if ($inCustomerTeam > 0) {
-                return '';
-            }
-        }
-
-        return '无权操作该合同';
+        $exists = db('crm_contract')->where('contract_id', $contractId)->count();
+        return $exists > 0 ? '' : '合同不存在';
     }
 
     public function sanitizeProgressContent($content)

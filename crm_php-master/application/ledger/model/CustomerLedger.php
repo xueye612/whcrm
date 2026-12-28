@@ -155,46 +155,22 @@ class CustomerLedger extends Common
 
     public function filterIdsByScope(array $ledgerIds, $userId)
     {
+        // 台账全员可见：不再按人员/权限过滤数据范围，仅去重
         if (empty($ledgerIds)) {
             return [];
         }
-        if ($this->isAdminUser($userId)) {
-            return array_values(array_unique($ledgerIds));
-        }
-        $query = Db::name($this->name)->where($this->pk, 'in', $ledgerIds);
-        return $this->applyDataScope($query, $userId, '')
-            ->column($this->pk) ?: [];
+        return array_values(array_unique(array_map('intval', $ledgerIds)));
     }
 
+    /**
+     * 台账数据范围（2026-12 需求：全员可见）。
+     * 不再按登记人/处理人/团队/负责人划分可见数据；
+     * 操作级权限（ledger-ledger-* 规则）仍由控制器按角色校验。
+     * 保留方法签名供控制器统计、质检等调用方使用。
+     */
     protected function applyDataScope($query, $userId, $alias = 'ledger')
     {
-        if ($this->isAdminUser($userId)) {
-            return $query;
-        }
-        $fieldPrefix = $alias ? $alias . '.' : '';
-        $teamTable = Db::getConfig('prefix') . 'crm_team';
-        $contractTable = Db::getConfig('prefix') . 'crm_contract';
-        return $query->where(function ($q) use ($userId, $fieldPrefix, $teamTable, $contractTable) {
-            $q->where($fieldPrefix . 'register_user_id', $userId)
-                ->whereOr($fieldPrefix . 'handler_user_id', $userId)
-                ->whereOr($fieldPrefix . 'customer_id', 'in', function ($subQuery) use ($userId, $teamTable) {
-                    $subQuery->table($teamTable)
-                        ->where('team_user_id', $userId)
-                        ->where('types', 1)
-                        ->field('target_id');
-                })
-                ->whereOr($fieldPrefix . 'contract_id', 'in', function ($subQuery) use ($userId, $contractTable) {
-                    $subQuery->table($contractTable)
-                        ->where('owner_user_id', $userId)
-                        ->field('contract_id');
-                })
-                ->whereOr($fieldPrefix . 'contract_id', 'in', function ($subQuery) use ($userId, $teamTable) {
-                    $subQuery->table($teamTable)
-                        ->where('team_user_id', $userId)
-                        ->where('types', 4)
-                        ->field('target_id');
-                });
-        });
+        return $query;
     }
 
     /**

@@ -132,7 +132,7 @@ export default {
       } else if (this.crmType === 'business') {
         return data.business_name || data.name
       } else if (this.crmType === 'contract') {
-        return data.contractNum || data.num
+        return data.contractNum || data.num || data.name
       }
       return data.name
     }

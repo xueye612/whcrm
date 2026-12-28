@@ -112,7 +112,7 @@
     "webpack-merge": "4.1.4"
   },
   "engines": {
-    "node": ">=18 <19",
+    "node": ">=18",
     "npm": ">= 8.0.0"
   },
   "browserslist": [

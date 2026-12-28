@@ -17,6 +17,13 @@ class FinanceRecord extends Common
 
     protected static $tableFieldsCache = [];
 
+    /**
+     * 收支数据全量可见账号（按登录名配置）。
+     * 这些账号默认跳过数据范围限制，可见全部收支流水（含无关联的公司流水）；
+     * 编辑口径不受影响，仍按 isRecordEditable 判定。
+     */
+    protected $fullFinanceViewUsernames = ['18668960636'];
+
     protected function getTableFields()
     {
         if (!isset(self::$tableFieldsCache[$this->name])) {
@@ -187,7 +194,7 @@ class FinanceRecord extends Common
         }
 
         // 收支权限控制（可选：按合同/商机/客户团队的 finance_auth 控制）
-        if ($userId > 0 && !$this->isAdminUser($userId)) {
+        if ($userId > 0 && !$this->isAdminUser($userId) && !$this->hasFullFinanceView($userId)) {
             $financeAuthEnabled = $this->teamHasFinanceAuth();
             $scopeWhere = $this->buildFinanceScopeWhere($map, $userId, $financeAuthEnabled);
             if ($scopeWhere === false) {
@@ -370,7 +377,7 @@ class FinanceRecord extends Common
         if ($recordId <= 0 || $userId <= 0) {
             return false;
         }
-        if ($this->isAdminUser($userId)) {
+        if ($this->isAdminUser($userId) || $this->hasFullFinanceView($userId)) {
             return true;
         }
 
@@ -610,6 +617,23 @@ class FinanceRecord extends Common
         }
         $adminTypes = adminGroupTypes($userId);
         return in_array(1, $adminTypes);
+    }
+
+    /**
+     * 全量可见账号判定：登录名命中 fullFinanceViewUsernames 即跳过收支数据范围限制。
+     */
+    protected function hasFullFinanceView($userId)
+    {
+        $userId = (int)$userId;
+        if ($userId <= 0 || empty($this->fullFinanceViewUsernames)) {
+            return false;
+        }
+        static $resultCache = [];
+        if (!array_key_exists($userId, $resultCache)) {
+            $username = (string)Db::name('admin_user')->where('id', $userId)->value('username');
+            $resultCache[$userId] = in_array($username, $this->fullFinanceViewUsernames, true);
+        }
+        return $resultCache[$userId];
     }
 
     protected function teamHasFinanceAuth()

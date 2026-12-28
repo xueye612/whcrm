@@ -134,6 +134,10 @@ class Customer extends Common
 
         # 权限
         $authMap = [];
+        if ($is_ledger_filter) {
+            // 台账页筛选（全员可见）：不按人员权限划分客户数据范围
+            $authMap = [];
+        } else {
             $a = 'index';
             if ($is_excel) $a = 'excelExport';
             $auth_user_ids = $userModel->getUserByPer('crm', 'customer', $a);
@@ -165,6 +169,7 @@ class Customer extends Common
                         });
                 };
             }
+        }
 
 
 

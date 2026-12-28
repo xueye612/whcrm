@@ -116,7 +116,10 @@ class Contract extends Common
 		$map = advancedQuery($map, 'crm', 'contract', 'index');
 		$order = ['contract.update_time desc'];	
 		$authMap = [];
-
+		if ($is_ledger_filter) {
+			// 台账页筛选（全员可见）：不按人员权限划分合同数据范围
+			$authMap = [];
+		} else {
 			$a = 'index';
 			if ($is_excel) $a = 'excelExport';
 			$auth_user_ids = $userModel->getUserByPer('crm', 'contract', $a);
@@ -153,6 +156,7 @@ class Contract extends Common
                     }
                 }
 		    }
+		}
 
 		//合同签约人 | 与高级筛选冲突，加一个is_array判断
 		if ($map['contract.order_user_id'] && !is_array($map['contract.order_user_id'][1])) {

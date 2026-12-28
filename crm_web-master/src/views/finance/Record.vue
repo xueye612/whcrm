@@ -14,7 +14,7 @@
           filterable
           remote
           clearable
-          style="width: 200px"
+          style="width: 156px"
           @visible-change="handleCustomerFilterVisible">
           <el-option
             v-for="item in customerOptions"
@@ -30,19 +30,13 @@
           size="mini"
           placeholder="收支类型"
           clearable
-          style="width: 112px"
+          style="width: 96px"
           @change="handleFilterDirectionChange">
           <el-option label="收入" value="income" />
           <el-option label="支出" value="expense" />
         </el-select>
 
-        <el-input v-model="filters.keyword" class="filter-item" size="mini" placeholder="备注关键词" clearable style="width: 150px" @keyup.enter.native="handleSearch" />
-        <el-select v-if="!receiptViewMode" v-model="filters.receipt_type" class="filter-item" size="mini" placeholder="回款关联" clearable style="width: 120px">
-          <el-option label="全部回款" value="all" />
-          <el-option label="合同回款" value="contract" />
-          <el-option label="客户回款" value="customer" />
-          <el-option label="未关联回款" value="none" />
-        </el-select>
+        <el-input v-model="filters.keyword" class="filter-item" size="mini" placeholder="备注关键词" clearable style="width: 132px" @keyup.enter.native="handleSearch" />
 
         <el-select
           v-model="filters.type_ids"
@@ -52,7 +46,7 @@
           multiple
           collapse-tags
           popper-class="finance-type-dropdown"
-          style="width: 172px">
+          style="width: 150px">
           <el-option-group
             v-for="group in filteredTypeGroupOptionsForFilter"
             :key="group.label"
@@ -71,7 +65,7 @@
           size="mini"
           placeholder="支付方式"
           clearable
-          style="width: 132px">
+          style="width: 112px">
           <el-option
             v-for="item in paymentMethodOptions"
             :key="item.method_id"
@@ -85,7 +79,7 @@
           size="mini"
           placeholder="关联类型"
           clearable
-          style="width: 124px">
+          style="width: 100px">
           <el-option
             v-for="item in relationOptions"
             :key="item.value"
@@ -110,19 +104,20 @@
           end-placeholder="结束"
           clearable
           value-format="yyyy-MM-dd"
-          style="width: 250px" />
+          style="width: 216px" />
         <div class="filter-actions">
           <el-button type="primary" size="mini" @click="handleSearch">筛选</el-button>
           <el-button size="mini" @click="resetFilters">重置</el-button>
           <el-tooltip v-if="!receiptViewMode" :disabled="recordAuth.save" effect="dark" content="暂无权限" placement="bottom">
-            <el-button
-              :disabled="!recordAuth.save"
-              type="success"
-              size="mini"
-              @click="recordAuth.save && openDialog()">新增流水</el-button>
-          </el-tooltip>
-          <el-tooltip v-if="!receiptViewMode" :disabled="recordAuth.save" effect="dark" content="暂无权限" placement="bottom">
-            <el-button :disabled="!recordAuth.save" type="warning" size="mini" @click="recordAuth.save && openReceiptDialog()">登记回款</el-button>
+            <el-dropdown trigger="click" @command="handleCreateCommand">
+              <el-button :disabled="!recordAuth.save" type="success" size="mini">
+                新增<i class="el-icon-arrow-down el-icon--right" />
+              </el-button>
+              <el-dropdown-menu slot="dropdown">
+                <el-dropdown-item command="record">新增流水</el-dropdown-item>
+                <el-dropdown-item command="receipt">登记回款</el-dropdown-item>
+              </el-dropdown-menu>
+            </el-dropdown>
           </el-tooltip>
         </div>
       </div>
@@ -192,9 +187,9 @@
         @sort-change="handleTableSortChange"
         @selection-change="handleRecordSelectionChange">
         <el-table-column v-if="!receiptViewMode && !embeddedMode" :selectable="isConfirmableReceipt" type="selection" width="48" align="center" />
-        <el-table-column prop="record_id" label="ID" width="68" align="center" />
-        <el-table-column :label="receiptViewMode ? '到账日期' : '收支时间'" prop="occur_date" width="148" sortable="custom" />
-        <el-table-column v-if="!embeddedMode" label="关联对象" min-width="240" show-overflow-tooltip>
+        <el-table-column prop="record_id" label="ID" width="56" align="center" />
+        <el-table-column :label="receiptViewMode ? '到账日期' : '收支时间'" prop="occur_date" width="100" sortable="custom" />
+        <el-table-column v-if="!embeddedMode" label="关联对象" min-width="180" show-overflow-tooltip>
           <template slot-scope="scope">{{ relationLabel(scope.row || {}) }}</template>
         </el-table-column>
         <el-table-column v-else label="事宜 / 备注" min-width="240">
@@ -207,14 +202,7 @@
             </el-tooltip>
           </template>
         </el-table-column>
-        <el-table-column v-if="!embeddedMode" label="回款归属" width="100" align="center">
-          <template slot-scope="scope">
-            <el-tag v-if="scope.row.receipt_type === 'contract'" size="mini" type="success" effect="plain">合同</el-tag>
-            <el-tag v-else-if="scope.row.receipt_type === 'customer'" size="mini" type="warning" effect="plain">客户</el-tag>
-            <span v-else>—</span>
-          </template>
-        </el-table-column>
-        <el-table-column v-if="!receiptViewMode" label="收支类型" width="96" align="center">
+        <el-table-column v-if="!receiptViewMode" label="收支类型" width="76" align="center">
           <template slot-scope="scope">
             <el-tag :type="scope.row.direction === 'income' ? 'success' : 'danger'" size="mini" effect="plain">
               {{ scope.row.direction === 'income' ? '收入' : '支出' }}
@@ -228,7 +216,7 @@
             </span>
           </template>
         </el-table-column>
-        <el-table-column :label="receiptViewMode ? '到账金额(元)' : '收支金额(元)'" prop="amount" width="130" align="right">
+        <el-table-column :label="receiptViewMode ? '到账金额(元)' : '收支金额(元)'" prop="amount" width="112" align="right">
           <template slot-scope="scope">
             <span :class="{'income-amount': scope.row.direction === 'income', 'expense-amount': scope.row.direction === 'expense'}">
               {{ scope.row.direction === 'income' ? '+' : '-' }}{{ parseFloat(scope.row.amount || 0).toFixed(2) }}
@@ -238,11 +226,11 @@
         <el-table-column label="支付方式" width="120" show-overflow-tooltip>
           <template slot-scope="scope">{{ scope.row.payment_method_name || '-' }}</template>
         </el-table-column>
-        <el-table-column prop="handler_user_name" label="处理人" width="108" show-overflow-tooltip />
+        <el-table-column prop="handler_user_name" label="处理人" width="72" show-overflow-tooltip />
         <el-table-column :sort-by="['create_time']" label="创建时间" width="168" sortable="custom">
           <template slot-scope="scope">{{ scope.row.create_time || '-' }}</template>
         </el-table-column>
-        <el-table-column v-if="!embeddedMode" label="备注" min-width="220" show-overflow-tooltip>
+        <el-table-column v-if="!embeddedMode" label="备注" min-width="300" show-overflow-tooltip>
           <template slot-scope="scope">{{ scope.row.remark || '-' }}</template>
         </el-table-column>
         <el-table-column :width="receiptViewMode ? 72 : 170" label="操作" fixed="right" align="center">
@@ -857,6 +845,14 @@ export default {
     this.voucherBatchId = 'voucher_' + Date.now() + '_' + Math.random().toString(36).substr(2, 9)
   },
   methods: {
+    handleCreateCommand(command) {
+      if (!this.recordAuth.save) return
+      if (command === 'receipt') {
+        this.openReceiptDialog()
+      } else {
+        this.openDialog()
+      }
+    },
     getDefaultFilterDateRange() {
       const today = this.$moment()
       return [
@@ -1107,8 +1103,6 @@ export default {
       if (this.filters.keyword) map.keyword = this.filters.keyword.trim()
       if (this.receiptViewMode) {
         map.receipt_type = this.receiptType
-      } else if (['all', 'contract', 'customer', 'none'].includes(this.filters.receipt_type)) {
-        map.receipt_type = this.filters.receipt_type
       }
 
       const params = {
@@ -2001,9 +1995,30 @@ export default {
 }
 
 .record-filter .filter-user ::v-deep .user-container {
-  width: 140px;
-  min-height: 28px;
+  width: 124px;
+  height: var(--ui-control-h);
+  min-height: var(--ui-control-h);
+  max-height: var(--ui-control-h);
+  line-height: 15px;
   margin: 0;
+  overflow-y: hidden;
+}
+
+.record-filter .filter-user ::v-deep .user-container .add-item {
+  line-height: calc(var(--ui-control-h) - 10px);
+}
+
+.record-filter .filter-user ::v-deep .user-container .el-icon-arrow-up {
+  top: 9px;
+}
+
+.record-filter ::v-deep .el-range-editor {
+  height: var(--ui-control-h);
+  line-height: calc(var(--ui-control-h) - 4px);
+}
+
+.record-filter .filter-actions .el-dropdown {
+  vertical-align: middle;
 }
 
 @media (max-width: 1200px) {
