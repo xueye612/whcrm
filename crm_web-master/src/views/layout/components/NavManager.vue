@@ -169,6 +169,9 @@ export default {
       if (this.oa && this.oa.book && this.oa.book.index) {
         groups.push({ title: '其他应用', items: [{ title: '通讯录', module: 'book', path: '/addressBook', icon: 'wk wk-address-book' }] })
       }
+      if (this.allAuth && this.allAuth.serverInventory && this.allAuth.serverInventory.index) {
+        groups.push({ title: '项目与任务', items: [{ title: '服务器台账', module: 'project', path: '/project/server', icon: 'wk wk-project' }] })
+      }
       return groups
     },
 
