@@ -62,46 +62,82 @@
           width="55"/>
         <el-table-column
           :resizable="false"
+          :sortable="dealStatusField ? 'custom' : false"
           prop="businessCheck"
           fixed
           label=""
-          width="38">
+          align="center"
+          label-class-name="customer-deal-business-th"
+          width="76">
           <template
             slot="header"
             slot-scope="slot">
-            <i
-              class="wk wk-business"
-              style="cursor: not-allowed; color: #9DA9C2;"/>
+            <div class="deal-business-head">
+              <el-tooltip
+                v-if="dealStatusField"
+                content="成交"
+                effect="dark"
+                placement="top">
+                <i
+                  :aria-label="'成交'"
+                  class="wk wk-success head-deal-icon"/>
+              </el-tooltip>
+              <el-tooltip
+                content="商机"
+                effect="dark"
+                placement="top">
+                <i
+                  :aria-label="'商机'"
+                  class="wk wk-business head-business-icon"/>
+              </el-tooltip>
+            </div>
           </template>
           <template slot-scope="scope">
-            <el-popover
-              :disabled="scope.row.business_count == 0"
-              :offset="250"
-              placement="right"
-              popper-class="no-padding-popover"
-              width="500"
-              trigger="click">
-              <business-check
-                :data="scope"
-                :show="scope.row.show"
-                @click="relativeBusinessClick"
-                @close="businessClose($event, scope)"/>
-              <i
-                slot="reference"
-                :style="{'opacity' :scope.row.business_count > 0 ? 1 : 0}"
-                class="wk wk-business"
-                style="color: #FC6E51"
-                @click="businessCheckClick($event, scope)"/>
-            </el-popover>
+            <div class="deal-business-cell">
+              <el-tooltip
+                v-if="dealStatusField"
+                :content="scope.row.deal_status | dealName"
+                effect="dark"
+                placement="top">
+                <i
+                  :aria-label="scope.row.deal_status | dealName"
+                  :class="scope.row.deal_status | dealIcon"/>
+              </el-tooltip>
+              <el-popover
+                :key="listBatchId + '-' + scope.row.customer_id"
+                :disabled="scope.row.business_count == 0"
+                :offset="250"
+                placement="right"
+                popper-class="no-padding-popover"
+                width="500"
+                trigger="click"
+                @show="businessPopoverShow(scope)"
+                @hide="businessPopoverHide(scope)">
+                <business-check
+                  :data="scope"
+                  :show="scope.row.show"
+                  @click="relativeBusinessClick"
+                  @close="businessClose(scope)"/>
+                <el-tooltip
+                  slot="reference"
+                  :content="scope.row.business_count > 0 ? scope.row.business_count + ' 个关联商机' : '无关联商机'"
+                  effect="dark"
+                  placement="top">
+                  <i
+                    :aria-label="scope.row.business_count > 0 ? scope.row.business_count + ' 个关联商机' : '无关联商机'"
+                    :class="['wk', 'wk-business', 'business-icon', { 'business-icon-empty': scope.row.business_count == 0 }]"/>
+                </el-tooltip>
+              </el-popover>
+            </div>
           </template>
         </el-table-column>
         <el-table-column
-          v-for="(item, index) in fieldList"
+          v-for="(item, index) in displayFieldList"
           :key="index"
           :fixed="index==0"
           :prop="item.prop"
-          :label="item.label"
-          :width="item.width"
+          :label="displayHeaderLabel(item)"
+          :width="displayColumnWidth(item)"
           :sortable="item.prop != 'pool_day' ? 'custom' : false"
           show-overflow-tooltip>
           <template slot-scope="{ row, column, $index }">
@@ -255,6 +291,14 @@ export default {
   },
   computed: {
     ...mapGetters(['CRMConfig']),
+    /** 成交字段是否可见（列设置/字段权限控制，仅展示层合并） */
+    dealStatusField() {
+      return this.fieldList.some(item => item.prop === 'deal_status')
+    },
+    /** 展示列：成交状态并入合并列，fieldList 原始数据保持不变 */
+    displayFieldList() {
+      return this.fieldList.filter(item => item.prop !== 'deal_status')
+    },
     menuItems() {
       const temp = []
       if (this.crm && this.crm.customer) {
@@ -332,20 +376,61 @@ export default {
         return ''
       }
     },
-    // 商机信息查看
-    businessCheckClick(e, scope) {
-      if (scope.row.business_count == 0) {
-        return
-      }
-
-      const popoverEl = e.target.parentNode
-      this.$set(scope.row, 'show', !scope.row.show)
-      popoverEl.__vue__.showPopper = !scope.row.show
+    // 商机弹层：走 Element 公开事件同步行内状态（不再读取 DOM 节点 __vue__）。
+    // trigger=click 由组件自身切换，仅点击的那份单元格弹层会打开（固定列副本不会同时弹出）
+    businessPopoverShow(scope) {
+      this.$set(scope.row, 'show', true)
     },
-    businessClose(e, scope) {
-      const popoverEl = e.parentNode
-      popoverEl.__vue__.showPopper = false
+    businessPopoverHide(scope) {
       this.$set(scope.row, 'show', false)
+    },
+    // BusinessCheck 内部关闭按钮：其自身触发的 #app 点击已让 Element 关闭弹层并触发 hide，
+    // 此处仅保证行内状态一致
+    businessClose(scope) {
+      this.$set(scope.row, 'show', false)
+    },
+
+    /**
+     * 表头短名：仅对“客户行业/客户级别/客户来源”三个默认标签精确匹配简化，
+     * 自定义名称与其他字段原样返回（fieldList、列设置、导出仍用原名）。
+     */
+    displayHeaderLabel(item) {
+      const headerShortNames = {
+        'industry|客户行业': '行业',
+        'level|客户级别': '级别',
+        'source|客户来源': '来源'
+      }
+      return headerShortNames[item.prop + '|' + item.label] || item.label
+    },
+
+    /**
+     * 列宽：短标题三列（行业/级别/来源）默认宽度 105px 缩窄为 75px。
+     * 仅当显示短名与原标签不同且宽度未设置、为零或等于旧默认 105（兼容字符串 "105"）时
+     * 返回 75；已保存的 105px 与旧默认无法区分，一并按 75 展示、不回写配置；
+     * 其他手动宽度原样生效。
+     */
+    displayColumnWidth(item) {
+      const displayLabel = this.displayHeaderLabel(item)
+      if (displayLabel === item.label) {
+        return item.width
+      }
+      const width = Number(item.width)
+      if (!item.width || width === 0 || isNaN(width) || width === 105) {
+        return 75
+      }
+      return item.width
+    },
+
+    /**
+     * 排序：合并列（businessCheck）映射为成交字段 deal_status，其余沿用公共逻辑
+     */
+    sortChange(data) {
+      if (data && data.prop === 'businessCheck') {
+        data = { ...data, prop: 'deal_status' }
+      }
+      this.currentPage = 1
+      this.sortData = data || {}
+      this.getList()
     },
 
     /**
@@ -386,6 +471,56 @@ export default {
 
 <style lang="scss" scoped>
 @import '../styles/table.scss';
+
+.deal-business-head,
+.deal-business-cell {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.deal-business-head {
+  gap: 4px;
+
+  i {
+    font-size: 14px;
+    cursor: default;
+  }
+
+  .head-deal-icon {
+    color: #67c23a;
+  }
+
+  .head-business-icon {
+    color: #fc6e51;
+  }
+}
+
+.deal-business-cell {
+  gap: 10px;
+
+  .business-icon {
+    color: #fc6e51;
+    cursor: pointer;
+  }
+
+  .business-icon-empty {
+    color: #9da9c2;
+    cursor: not-allowed;
+  }
+}
+
+/* 合并列表头（含固定列副本）：仅收紧该列的内边距、图标间距与排序箭头占位，
+   避免双图标 + 上下箭头在 76px 列宽下溢出裁切；不改全局表头样式 */
+::v-deep .customer-deal-business-th {
+  .cell {
+    padding: 0 4px;
+  }
+
+  .caret-wrapper {
+    width: 16px;
+  }
+}
 
 .customer-name-cell {
   display: flex;

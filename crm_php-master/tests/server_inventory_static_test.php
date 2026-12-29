@@ -13,9 +13,13 @@ function checkServer($condition, $message)
     else { $failed++; echo "[FAIL] {$message}\n"; }
 }
 $access = file_get_contents($base . '/application/work/logic/ServerInventoryAccess.php');
-checkServer(strpos($access, 'adminGroupTypes') !== false && strpos($user, "'manage' => \$manageServerInventory") !== false, '维护权限复用系统管理员角色');
-checkServer(strpos($controller, "['index', 'read']") !== false && strpos($controller, 'ServerInventoryAccess::staffReadEnabled()') !== false, '员工开关仅放行已登录用户查看');
-checkServer(strpos($controller, "\$p['server_platform']") !== false && strpos($controller, "Db::name('crm_customer')") !== false, '业务平台字段避开认证保留字段且客户关联使用真实表名');
+checkServer(strpos($user, "authList['serverInventory']") !== false && strpos($user, "'index' => true") !== false && strpos($user, "'manage' => true") !== false, '台账菜单与维护权限对全员开放');
+checkServer(strpos($access, '(int)$userId > 0') !== false && strpos($access, 'adminGroupTypes') === false, '访问策略按登录态放行全员，不再区分管理员角色');
+checkServer(strpos($controller, 'canManage') === false && strpos($controller, 'staffReadEnabled') === false, '控制器不再按角色或只读开关区分权限');
+checkServer(strpos($controller, "unset(\$row['renewal_account'])") === false && strpos($controller, 'renewal_account') !== false, '续费账号全员可见');
+checkServer(strpos($controller, "已归档的服务器不可通过普通编辑修改") !== false && strpos($controller, "\$old['status'] !== 'active'") !== false, '更新分支拒绝归档/删除记录，禁止隐式恢复为使用中');
+checkServer(strpos($controller, "账号已被禁用，无法操作服务器台账") !== false && strpos($controller, "value('status')") !== false, '禁用/未激活账号实时校验并拒绝操作');
+checkServer(strpos($controller, "已归档的服务器不可通过普通编辑修改") !== false && strpos($controller, "\$old['status'] !== 'active'") !== false, '更新分支拒绝归档/删除记录，禁止隐式恢复为使用中');
 checkServer(strpos($routes, "'work/server/index'") !== false && strpos($routes, "'work/server_reminder/scan'") !== false, '注册台账和独立扫描路由');
 checkServer(strpos($reminder, "SERVER_REMINDER_URL_KEY") !== false && strpos($reminder, 'hash_equals') !== false, '扫描使用独立密钥并常量时间比较');
 checkServer(strpos($reminder, "modify('+30 days')") !== false && strpos($reminder, "'main_user_id' => 1") !== false, '扫描覆盖上海日期0至30天并分配给ID1');

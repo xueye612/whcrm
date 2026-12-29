@@ -55,8 +55,6 @@ export default {
   },
   data() {
     return {
-      loading: false,
-      list: [],
       fieldList: []
     }
   },
@@ -64,23 +62,24 @@ export default {
     ...mapGetters(['crm']),
     canShowIndex() {
       return this.crm.business && this.crm.business.index
+    },
+    // 展示数据直接读取当前行缓存：翻页/换行复用组件实例时自动切换到新行，
+    // 不会残留上一客户的商机；固定列双份单元格共享同一份行缓存
+    list() {
+      const row = this.data.row
+      return (row && row.businessDetail) || []
+    },
+    // 请求状态同样读取当前行，迟到响应只写回所属行，不影响展示
+    loading() {
+      const row = this.data.row
+      return !!(row && row.businessDetailPending)
     }
   },
   watch: {
-    show: {
-      handler(val) {
-        if (
-          this.canShowIndex &&
-          val &&
-          this.data.row &&
-          this.data.row.business_count > 0 &&
-          this.list.length == 0
-        ) {
-          this.getDetail()
-        }
-      },
-      deep: true,
-      immediate: true
+    show(val) {
+      if (val) {
+        this.ensureBusinessDetail()
+      }
     }
   },
   mounted() {
@@ -103,18 +102,37 @@ export default {
     this.fieldList.push({ prop: 'status_id_info', width: '200', label: '状态' })
   },
   methods: {
-    getDetail() {
-      this.loading = true
+    /**
+     * 弹层打开时按需请求当前客户的商机。
+     * 行缓存三态：null 未请求（可请求）、数组 已请求（含空数组=无商机）、请求锁防并发重复。
+     */
+    ensureBusinessDetail() {
+      const row = this.data.row
+      if (
+        !this.canShowIndex ||
+        !row ||
+        !row.business_count ||
+        row.business_count <= 0 ||
+        row.businessDetail != null ||
+        row.businessDetailPending
+      ) {
+        return
+      }
+      // 捕获当前行：请求返回只写回这一行的缓存与请求锁。
+      // 请求期间翻页/换行时，迟到响应不会覆盖其他客户的展示
+      const targetRow = row
+      targetRow.businessDetailPending = true
       crmCustomerQueryBusinessAPI({
         pageType: 'all',
-        customer_id: this.data.row.customer_id
+        customer_id: targetRow.customer_id
       })
         .then(res => {
-          this.loading = false
-          this.list = res.data.list
+          targetRow.businessDetail = res.data.list || []
+          targetRow.businessDetailPending = false
         })
         .catch(() => {
-          this.loading = false
+          // 失败仅释放请求锁（缓存保持 null），下次打开可重试
+          targetRow.businessDetailPending = false
         })
     },
     hidenView() {

@@ -169,9 +169,8 @@ export default {
       if (this.oa && this.oa.book && this.oa.book.index) {
         groups.push({ title: '其他应用', items: [{ title: '通讯录', module: 'book', path: '/addressBook', icon: 'wk wk-address-book' }] })
       }
-      if (this.allAuth && this.allAuth.serverInventory && this.allAuth.serverInventory.index) {
-        groups.push({ title: '项目与任务', items: [{ title: '服务器台账', module: 'project', path: '/project/server', icon: 'wk wk-project' }] })
-      }
+      // 服务器台账全员可见（2026-12 需求）：不再按 serverInventory 权限隐藏入口
+      groups.push({ title: '项目与任务', items: [{ title: '服务器台账', module: 'project', path: '/project/server', icon: 'wk wk-project' }] })
       return groups
     },
 
@@ -207,7 +206,8 @@ export default {
           icon: 'wk wk-project',
           fontSize: '15px'
         }
-      } else if (this.allAuth && this.allAuth.serverInventory && this.allAuth.serverInventory.index) {
+      } else {
+        // 服务器台账全员可见（2026-12 需求）：无项目与任务权限时顶部导航仍展示台账入口
         tempsItems.project = {
           title: '服务器台账',
           module: 'project',

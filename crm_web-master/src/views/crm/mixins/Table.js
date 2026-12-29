@@ -77,6 +77,7 @@ export default {
       list: [],
       fieldList: [],
       sortData: {}, // 字段排序
+      listBatchId: 0, // 列表批次标识：每次成功替换整批数据时递增（用于弹层 key 等场景）
       currentPage: 1,
       pageSize: Lockr.get('crmPageSizes') || 15,
       pageSizes: [15, 30, 60, 100],
@@ -200,8 +201,13 @@ export default {
               //   element.update_time = new Date(element.update_time)
               // }
               element.show = false // 控制列表商机展示
+              // 固定列会渲染两份单元格，行级缓存字段保证相关商机只请求一次
+              element.businessDetail = null
+              element.businessDetailPending = false
               return element
             })
+            // 整批替换成功：递增批次标识，依赖批次+行 ID 的弹层随之重建关闭
+            this.listBatchId++
           } else {
             if (this.crmType === 'contract' ||
               this.crmType === 'receivables' ||

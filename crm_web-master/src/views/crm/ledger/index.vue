@@ -1,9 +1,9 @@
 <template>
   <div
     v-empty="!canRead"
+    :class="['ledger-page', { 'ledger-page--pm-layout': isPmLayout }]"
     xs-empty-icon="nopermission"
-    xs-empty-text="暂无权限"
-    class="ledger-page">
+    xs-empty-text="暂无权限">
     <el-alert
       v-show="showMobileHint"
       :closable="true"
@@ -151,7 +151,7 @@
           <span>{{ formatIssueTitle(scope.row) }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="台账描述" min-width="332" show-overflow-tooltip>
+      <el-table-column label="台账描述" min-width="384" show-overflow-tooltip>
         <template slot-scope="scope">
           <div :title="descriptionCellTitle(scope.row)" class="desc-preview-wrap">
             <div class="desc-preview">
@@ -175,7 +175,7 @@
           <el-tag v-else type="info" size="mini">未转任务</el-tag>
         </template>
       </el-table-column>
-      <el-table-column prop="feedback_user" label="反馈人" width="132" />
+      <el-table-column prop="feedback_user" label="反馈人" width="80" show-overflow-tooltip />
       <el-table-column prop="register_user_name" label="登记人" width="72" />
       <el-table-column prop="handler_user_name" label="处理人" width="72" />
       <el-table-column label="反馈时间" width="110" show-overflow-tooltip>
@@ -751,6 +751,10 @@ export default {
     }
   },
   computed: {
+    /** 当前是否挂在 PmLayout 下（el-main 默认 20px 内边距，需在台账页消除叠加留白） */
+    isPmLayout() {
+      return this.$route.path.indexOf('/project') === 0
+    },
     statsStartDate() {
       return (this.filters.feedback_date && this.filters.feedback_date[0]) || ''
     },
@@ -2175,6 +2179,12 @@ export default {
   min-height: 100vh;
 }
 
+/* PmLayout（/project/ledger）下消除 el-main 20px 与页面 padding 的叠加留白，让表格上移 */
+.ledger-page--pm-layout {
+  margin: -20px;
+  padding: 8px 14px 12px;
+}
+
 .dashboard {
   display: flex;
   gap: 12px;
@@ -2251,11 +2261,11 @@ export default {
   align-items: center;
   justify-content: flex-start;
   gap: 8px;
-  padding: 10px 12px;
+  padding: 6px 10px;
   background: #fff;
   border-radius: 8px;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.05);
-  margin-bottom: 16px;
+  margin-bottom: 8px;
   flex-wrap: nowrap;
   overflow-x: auto;
   overflow-y: hidden;

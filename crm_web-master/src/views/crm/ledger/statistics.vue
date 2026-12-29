@@ -178,9 +178,10 @@ export default {
 </script>
 
 <style scoped>
-.lsp-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.ledger-stats-panel { margin-bottom: 8px; }
+.lsp-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
 .lsp-main-cards { gap: 10px; }
-.lsp-card { flex: 1 1 140px; min-width: 120px; background: #fff; border: 1px solid #ebeef5; border-radius: 6px; padding: 12px 8px; text-align: center; box-shadow: 0 1px 3px rgba(0,0,0,0.04); }
+.lsp-card { flex: 1 1 140px; min-width: 120px; background: #fff; border: 1px solid #ebeef5; border-radius: 6px; padding: 8px 8px; text-align: center; box-shadow: 0 1px 3px rgba(0,0,0,0.04); }
 .lsp-card--click { cursor: pointer; transition: transform 0.15s, box-shadow 0.15s; }
 .lsp-card--click:hover { transform: translateY(-2px); box-shadow: 0 3px 8px rgba(0,0,0,0.12); }
 .lsp-num { font-size: 22px; font-weight: bold; color: #303133; }
@@ -192,8 +193,8 @@ export default {
 .lsp-card.completed .lsp-num { color: #67C23A; }
 .lsp-card.closed .lsp-num { color: #909399; }
 
-.lsp-inline-metrics { display: flex; flex-wrap: nowrap; gap: 10px; margin: 0 0 10px; overflow-x: auto; }
-.lsp-inline-metric { position: relative; display: flex; flex: 1 0 210px; flex-direction: column; align-items: center; justify-content: center; min-width: 0; padding: 9px 12px 8px; overflow: hidden; background: #fff; border: 1px solid #ebeef5; border-radius: 6px; box-shadow: 0 1px 3px rgba(0,0,0,0.05); white-space: nowrap; }
+.lsp-inline-metrics { display: flex; flex-wrap: nowrap; gap: 8px; margin: 0 0 8px; overflow-x: auto; }
+.lsp-inline-metric { position: relative; display: flex; flex: 1 0 210px; flex-direction: column; align-items: center; justify-content: center; min-width: 0; padding: 6px 12px 6px; overflow: hidden; background: #fff; border: 1px solid #ebeef5; border-radius: 6px; box-shadow: 0 1px 3px rgba(0,0,0,0.05); white-space: nowrap; }
 .lsp-inline-metric::before { position: absolute; top: 0; right: 0; left: 0; height: 3px; content: ''; }
 .lsp-inline-metric--open::before { background: #E6A23C; }
 .lsp-inline-metric--overdue::before { background: #F56C6C; }
@@ -208,8 +209,9 @@ export default {
 .lsp-aux-val.converted { color: #9b59b6; }
 .lsp-aux-val.avg { color: #409EFF; }
 
-.lsp-collapse { margin-top: 4px; }
-.lsp-collapse-title { padding-left: 8px; font-size: 13px; font-weight: 600; color: #303133; }
+.lsp-collapse { margin-top: 6px; }
+.lsp-collapse ::v-deep .el-collapse-item__header { height: 32px; line-height: 32px; }
+.lsp-collapse-title { padding-left: 8px; font-size: 13px; font-weight: 600; color: #303133; line-height: 32px; }
 .lsp-summary-card { background: #fff; border-radius: 6px; padding: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.04); }
 .lsp-summary-title { font-size: 13px; font-weight: 600; color: #303133; margin-bottom: 6px; padding-left: 6px; border-left: 3px solid #409EFF; }
 

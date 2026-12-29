@@ -183,8 +183,8 @@ export default {
   },
   computed: {
     canManage() {
-      const auth = this.$store.getters.allAuth
-      return !!(auth && auth.serverInventory && auth.serverInventory.manage)
+      // 服务器台账全员可编辑可见（2026-12 需求）：登录用户均可新增/编辑/归档/删除
+      return true
     }
   },
   created() {

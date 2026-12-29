@@ -20,6 +20,7 @@ export default [
       component: () => import('@/views/pm/task/index'),
       meta: {
         title: '我的任务',
+        sidebarTitle: '任务',
         icon: 'workbench'
       }
     }]
@@ -31,6 +32,7 @@ export default [
       component: () => import('@/views/pm/server/index'),
       meta: {
         title: '服务器台账',
+        sidebarTitle: '服务器',
         icon: 'record'
       }
     }]
@@ -95,6 +97,7 @@ export default [
       component: () => import('@/views/pm/statistics/index'),
       meta: {
         title: '任务统计',
+        sidebarTitle: '统计',
         icon: 'results-solid'
       }
     }]
@@ -106,6 +109,7 @@ export default [
       component: () => import('@/views/pm/archive/index'),
       meta: {
         title: '归档项目',
+        sidebarTitle: '归档',
         icon: 'archive'
       }
     }]
@@ -147,7 +151,7 @@ export default [
     children: [{
       path: 'outsource',
       component: () => import('@/views/pm/outsource'),
-      meta: { title: '外包项目', icon: 'contract' }
+      meta: { title: '外包项目', sidebarTitle: '外包', icon: 'contract' }
     }]
   },
   // 奖惩和绩效属于项目交付后的管理闭环，入口统一放在“项目与任务”。

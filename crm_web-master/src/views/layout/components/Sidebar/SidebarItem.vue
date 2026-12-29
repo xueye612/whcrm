@@ -16,7 +16,7 @@
             :class="{ 'is-select': activeMenu == resolvePath(onlyOneChild.path)}">
             <item
               :icon="onlyOneChild.meta.icon||(item.meta&&item.meta.icon)"
-              :title="onlyOneChild.meta.title"
+              :title="onlyOneChild.meta.sidebarTitle || onlyOneChild.meta.title"
               :num="onlyOneChild.meta.num"
               :count="onlyOneChild.count"
               :collapse="collapse" />

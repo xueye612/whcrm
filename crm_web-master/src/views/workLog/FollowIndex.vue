@@ -438,13 +438,42 @@ export default {
 <style lang="scss" scoped>
 @import './style';
 
+/* 跟进页铺满可用宽度：局部覆盖 workLog 共享 .main 的 920px 限宽（不影响其他工作日志页） */
+.main {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+/* 窄空间下筛选控件允许收缩换行，避免溢出（.card.filter-control 提高特异性覆盖共享样式） */
+.filter-control.card {
+  flex-wrap: wrap;
+
+  .el-input {
+    flex: 0 1 200px;
+    min-width: 140px;
+  }
+
+  .el-select {
+    flex: 0 1 100px;
+    min-width: 90px;
+  }
+
+  .xh-user-cell {
+    flex: 0 1 180px;
+    min-width: 120px;
+  }
+}
+
+/* 筛选换行时列表高度自适应：滚动容器上移到 .main（overflow:auto），
+   无限滚动按最近可滚动祖先定位，避免绑定到不滚动的列表元素导致加载失效 */
 .base-tabs-head {
   margin-bottom: 15px;
 }
 
 .cell-section {
-  height: calc(100% - 140px);
-  overflow: auto;
+  height: auto;
+  min-height: calc(100% - 140px);
 }
 
 .log-cell {

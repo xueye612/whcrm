@@ -60,7 +60,7 @@ check(pmRouter.includes("path: 'reward'"), '项目与任务应包含奖惩入口
 check(pmRouter.includes("meta: { title: '奖惩', icon: 'money' }"), '项目与任务应展示奖惩菜单')
 check(pmRouter.includes("path: 'performance'"), '项目与任务应包含绩效入口')
 check(pmRouter.includes("meta: { title: '绩效', icon: 'business-intelligence' }"), '绩效菜单应使用字体库中可正常显示的分析图标')
-check(pmRouter.includes("meta: { title: '外包项目', icon: 'contract' }"), '外包项目应使用区别于普通项目的合同图标')
+check(pmRouter.includes("meta: { title: '外包项目', sidebarTitle: '外包', icon: 'contract' }"), '外包项目应使用区别于普通项目的合同图标（侧栏短标题为外包）')
 check(sidebarItem.includes('width: 18px;') && sidebarItem.includes('justify-content: center;'), '侧栏图标应统一宽度并居中')
 check(crmLayout.includes("this.$route.path === '/crm/workbench'"), 'CRM 布局应区分工作台与客户经营顶部激活态')
 check(examineRouter.match(/\.\.\.layout\(true\),\s*ignore: true/g).length >= 2, '审批办公侧栏应隐藏重复任务菜单')

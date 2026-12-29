@@ -36,6 +36,7 @@ export default [
       component: () => import('@/views/workLog/FollowIndex'),
       meta: {
         title: '跟进记录',
+        sidebarTitle: '跟进',
         icon: 'message',
         requiresAuth: true,
         permissions: ['crm', 'followRecord', 'read']
@@ -51,6 +52,7 @@ export default [
       component: () => import('@/views/crm/message'),
       meta: {
         title: '待办事项',
+        sidebarTitle: '待办',
         icon: 'message',
         num: 0
       }

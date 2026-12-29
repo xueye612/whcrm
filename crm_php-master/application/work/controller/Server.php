@@ -4,20 +4,20 @@ namespace app\work\controller;
 use app\admin\controller\ApiCommon;
 use think\Db;
 
-/** 服务器台账，已登录员工可按配置查看，由系统管理员维护。 */
+/** 服务器台账，全员可编辑可见（仅需登录且账号处于启用状态）。 */
 class Server extends ApiCommon
 {
-    private $canManage = false;
-
     public function _initialize()
     {
         parent::_initialize();
+        // 全员可编辑可见（2026-12 需求）：登录态由 ApiCommon 校验，
+        // 不再按管理员角色或员工只读开关区分查看与维护权限；
+        // 禁用/未激活账号即使持有有效登录缓存也不能操作（实时校验数据库状态）
         $userId = (int)($this->userInfo['id'] ?? 0);
-        $this->canManage = $userId > 0 && \app\work\logic\ServerInventoryAccess::canManage($userId);
-        $readAction = in_array(strtolower(request()->action()), ['index', 'read'], true);
-        if (!$this->canManage && !($userId > 0 && $readAction && \app\work\logic\ServerInventoryAccess::staffReadEnabled())) {
+        $userStatus = (string)Db::name('admin_user')->where('id', $userId)->value('status');
+        if ($userId <= 0 || $userStatus !== '1') {
             header('Content-Type:application/json; charset=utf-8');
-            exit(json_encode(['code' => 102, 'error' => '无权访问服务器台账']));
+            exit(json_encode(['code' => 103, 'error' => '账号已被禁用，无法操作服务器台账']));
         }
     }
 
@@ -62,7 +62,7 @@ class Server extends ApiCommon
         if ($id < 1) return resultArray(['error' => '缺少服务器ID']);
         $row = Db::name('server_inventory')->where('server_id', $id)->find();
         if (!$row || $row['status'] === 'deleted') return resultArray(['error' => '服务器不存在']);
-        if (!$this->canManage) unset($row['renewal_account']);
+        // 续费账号全员可见（2026-12 需求）
         $row['sites'] = $this->sites($id);
         $row['task_id'] = (int)Db::name('server_inventory_reminder')->where(['server_id' => $id, 'expires_on' => $row['expires_on'], 'status' => 'pending'])->value('task_id');
         return resultArray(['data' => $row]);
@@ -136,6 +136,8 @@ class Server extends ApiCommon
             if ($update) {
                 $old = Db::name('server_inventory')->where('server_id', $id)->lock(true)->find();
                 if (!$old || $old['status'] === 'deleted') throw new \Exception('服务器不存在');
+                // 只允许使用中记录进入普通编辑：已归档/已删除记录不可隐式恢复为使用中
+                if ($old['status'] !== 'active') throw new \Exception('已归档的服务器不可通过普通编辑修改');
                 Db::name('server_inventory')->where('server_id', $id)->update($data);
                 if ($old['expires_on'] !== $data['expires_on'] || $old['status'] !== 'active') $this->retireReminders($id);
             } else {
@@ -150,6 +152,7 @@ class Server extends ApiCommon
             Db::rollback();
             \think\Log::error('Server inventory persistence failed (' . get_class($e) . ', code ' . $e->getCode() . ')');
             if ($e->getMessage() === '服务器不存在') return resultArray(['error' => '该服务器记录已不存在，请刷新列表']);
+            if ($e->getMessage() === '已归档的服务器不可通过普通编辑修改') return resultArray(['error' => $e->getMessage()]);
             if (preg_match('/Unknown column|Base table or view not found/i', $e->getMessage())) {
                 return resultArray(['error' => '服务器台账数据库结构未升级，请执行最新的台账升级 SQL']);
             }

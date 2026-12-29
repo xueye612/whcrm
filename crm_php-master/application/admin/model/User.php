@@ -805,10 +805,10 @@ class User extends Common
 
         //权限数组
         $authList = rulesListToArray($rulesList, $newRuleIds);
-        $manageServerInventory = in_array(1, array_map('intval', (array)$adminTypes), true);
+        // 服务器台账全员可编辑可见（2026-12 需求）：菜单入口与维护权限对所有登录用户开放
         $authList['serverInventory'] = [
-            'index' => $manageServerInventory || \app\work\logic\ServerInventoryAccess::staffReadEnabled(),
-            'manage' => $manageServerInventory,
+            'index' => true,
+            'manage' => true,
         ];
         //应用控制
         $adminConfig = db('admin_config')->where(['pid' => 0, 'status' => 1])->column('module');
