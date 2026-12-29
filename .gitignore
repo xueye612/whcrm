@@ -7,16 +7,16 @@ crm_web-master/node_modules/
 crm_web-master/dist/
 .cursor
 
-# å¼€å‘æœåŠ¡å™¨è¿è¡Œæ—¶æ—¥å¿—
+# å¼¢ãå‘æœåŠ¡å™¨è¿è¡Œæ—¶æ—¥å¿„1¤7
 crm_web-master/dev-server.log
 crm_web-master/dev-server.err.log
 *.log
 
-# æœ¬åœ°å·¥å…·é…ç½®ä¸ä¸´æ—¶äº§ç‰©ï¼Œä¸å…¥åº“
+# æœ¬åœ°å·¥å…·é…ç½®ä¸ä¸´æ—¶äº§ç‰©ï¼Œä¸å…¥åº„1¤7
 .kilo/
 *.zip
 
-# è°ƒè¯•/éªŒæ”¶æˆªå›¾ä¸æœ¬åœ°å¤‡ä»½
+# è°ƒè¯•/éªŒæ”¶æˆªå›¾ä¸æœ¬åœ°å¤‡ä»„1¤7
 screenshot_*.png
 crm_php-master/sql/local_backup_*.sql
 crm_web-master/tests/playwright_screenshots/
@@ -24,10 +24,10 @@ crm_web-master/tests/playwright_screenshots/
 # ThinkPHP è¿è¡Œæ—¶ï¼ˆç¼“å­˜/æ—¥å¿—ï¼Œæœ¬åœ°æµ‹è¯•äº§ç”Ÿï¼Œä¸å…¥åº“ï¼‰
 crm_php-master/runtime/
 
-# æœ¬åœ°å‘å¸ƒäº§ç‰©ï¼ˆå‘å¸ƒåŒ…ä¸å¢é‡è¡¥ä¸ï¼Œä»…æœ¬åœ°äº¤ä»˜ç‰©ï¼‰
+# æœ¬åœ°å‘å¸ƒäº§ç‰©ï¼ˆå‘å¸ƒåŒ…ä¸å¢é‡è¡¥ä¸ï¼Œä»…æœ¬åœ°äº¤ä»˜ç‰©ï¼„1¤7
 release-output/
 
-# å‰ç«¯æœ¬åœ°ç¼“å­˜ä¸æ„å»ºä¸­é—´äº§ç‰©
+# å‰ç«¯æœ¬åœ°ç¼“å­˜ä¸æ„å»ºä¸­é—´äº§ç‰„1¤7
 crm_web-master/.cache/
 crm_web-master/node_modules/.cache/
 
@@ -41,3 +41,10 @@ desktop.ini
 # ÈÎÎñÍ¨Öªµ÷¶ÈÃÜÔ¿£¨±¾µØ£¬²»Èë¿â£©
 crm_php-master/config/task_notify_key.local.php
 crm_php-master/config/server_reminder_key.local.php
+
+# ±¾µØ²¿ÊğÉÏ´«°ü£¨Ç°¶Ë dist ¸±±¾Óëºó¶Ë±ä¸üÎÄ¼ş£¬½ö±¾µØ½»¸¶Îï£¬²»Èë¿â£©
+deploy-*/
+
+# deployment ¸ùÄ¿Â¼µÄÊı¾İ¿âÍêÕû±¸·İµ¼³ö£¨º¬ÒµÎñÊı¾İ£¬½ûÖ¹Èë¿â£»
+# ½á¹¹»ùÏßÓëÔöÁ¿Éı¼¶ SQL ÔÚ deployment/sql/ ×ÓÄ¿Â¼£¬Õı³£Èë¿â£©
+/deployment/*.sql
